@@ -1,0 +1,3 @@
+# 本机生成物：client 构建中间产物与本机 DSH 类型路径（见 scripts/）
+build/
+tsconfig.dsh.json

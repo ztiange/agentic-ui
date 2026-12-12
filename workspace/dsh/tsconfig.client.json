@@ -1,0 +1,19 @@
+{
+  "extends": "./tsconfig.dsh.json",
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "commonjs",
+    "moduleResolution": "node",
+    "jsx": "react-jsx",
+    "strict": true,
+    "skipLibCheck": true,
+    "esModuleInterop": true,
+    "forceConsistentCasingInFileNames": true,
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": ["react", "node"],
+    "rootDir": "src/client",
+    "outDir": "build/client",
+    "noEmitOnError": true
+  },
+  "include": ["src/client/**/*.ts", "src/client/**/*.tsx"]
+}

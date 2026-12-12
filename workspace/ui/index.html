@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>agenticui workspace · 自建壳</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body data-mode="dev">
+  <main class="shell">
+    <header class="head">
+      <div class="brand">
+        <strong>agenticui workspace</strong>
+        <span>自建壳 · 按钮代替模型</span>
+        <span id="status">连接中…</span>
+      </div>
+      <div class="tools">助手工具 <code id="tool-name">…</code></div>
+      <p class="hint">
+        这一页没有模型：按钮替你在对话里说一句话，再由框架发出 navigate 事件。
+        页面从 <code>views.mjs</code> 来，壳里没有 <code>if (view === ...)</code>。
+      </p>
+    </header>
+
+    <div class="row" id="says"></div>
+    <p class="note" id="say-note"></p>
+
+    <section class="stage" id="stage">
+      <span class="idle">还没有打开任何界面：这个框里的东西只能由 navigate 事件放进来</span>
+    </section>
+
+    <ol class="log" id="log"></ol>
+  </main>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

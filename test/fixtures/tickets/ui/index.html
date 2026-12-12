@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>tickets · Agentic UI 样例壳</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <strong>tickets</strong>
+        <span class="sub">Agentic UI 样例壳</span>
+      </div>
+      <div class="statusline">
+        <span class="pill" id="pill-protocol">协议 —</span>
+        <span class="pill" id="pill-ready">未连接</span>
+        <span class="pill" id="pill-identity">身份 —</span>
+        <span class="pill" id="pill-session">未选中任务</span>
+      </div>
+    </header>
+
+    <main class="grid">
+      <nav class="col nav">
+        <section class="block">
+          <h2>任务 <button class="ghost" id="btn-refresh-tasks" title="重新读任务清单">↻</button></h2>
+          <ul class="list" id="tasks"></ul>
+        </section>
+        <section class="block">
+          <h2>界面登记</h2>
+          <p class="muted small">工具名、入参、草稿形状都从这里派生；「打开」= 模拟助手把这个面转给你。</p>
+          <ul class="list" id="surfaces"></ul>
+        </section>
+      </nav>
+
+      <section class="col panel" id="panel">
+        <div class="empty" id="panel-empty">
+          左侧选中一条任务，再从「界面登记」打开一个面。<br />
+          打开只导航；草稿只进这个面板；保存与提交只有你在这里按。
+        </div>
+        <div id="panel-body" hidden></div>
+      </section>
+
+      <aside class="col aside">
+        <section class="block">
+          <h2>助手（dev 模拟）</h2>
+          <p class="muted small">真实宿主里这些动作由模型调工具触发；这里用 <code>/dev/tool</code> 模拟，事件照常走 SSE。</p>
+          <label class="field">
+            <span>界面</span>
+            <select id="dev-surface"></select>
+          </label>
+          <label class="field">
+            <span>参数 params（JSON）</span>
+            <textarea id="dev-params" rows="2" spellcheck="false">{}</textarea>
+          </label>
+          <label class="field">
+            <span>草稿 draft（JSON）</span>
+            <textarea id="dev-draft" rows="4" spellcheck="false">{}</textarea>
+          </label>
+          <div class="row">
+            <button class="btn" id="btn-dev-open">打开</button>
+            <button class="btn secondary" id="btn-dev-propose">推草稿</button>
+          </div>
+          <div class="dev-error" id="dev-error" hidden></div>
+        </section>
+
+        <section class="block events">
+          <h2>事件 <button class="ghost" id="btn-clear-events" title="清空日志">清空</button></h2>
+          <ol id="events"></ol>
+        </section>
+      </aside>
+    </main>
+
+    <div class="toast" id="toast" hidden></div>
+
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

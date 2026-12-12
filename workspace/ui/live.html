@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>agenticui workspace · 真会话</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body data-mode="live">
+  <main class="shell">
+    <header class="head">
+      <div class="brand">
+        <strong>agenticui workspace</strong>
+        <span>真会话（DSH 宿主）</span>
+        <span id="status">连接中…</span>
+      </div>
+      <p class="hint">
+        这一页没有 <code>/select</code>、也没有 <code>/dev/tool</code>：会话由人在对话里开，工具由模型自己决定调。
+        在 DSH 里说「打开 Hello World」或「看下最新的上证指数」。
+      </p>
+    </header>
+
+    <section class="stage" id="stage">
+      <span class="idle">等助手把界面转过来</span>
+    </section>
+
+    <ol class="log" id="log"></ol>
+  </main>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

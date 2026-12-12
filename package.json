@@ -1,0 +1,21 @@
+{
+  "name": "agentic-ui",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Agentic UI：界面登记与派生、宿主端口、领域适配器、线协议 v2 与不变量检查器，附可运行 demo",
+  "exports": {
+    ".": "./src/index.mjs",
+    "./testing": "./src/testing/host.mjs"
+  },
+  "scripts": {
+    "test": "node --test 'test/*.test.mjs'",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "demo": "node workspace/run.mjs",
+    "demo:tickets": "node test/fixtures/tickets/run.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "typescript": "5.7.2"
+  }
+}

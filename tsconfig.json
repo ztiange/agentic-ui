@@ -1,0 +1,16 @@
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    // DOM: plugins 与 workspace 里的 view 模块是浏览器代码（document/Element），框架 src 不用它们
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": ["node"],
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "strict": true,
+    "skipLibCheck": true
+  },
+  "include": ["src/**/*.mjs", "plugins/**/*.mjs", "workspace/**/*.mjs", "test/**/*.mjs"]
+}

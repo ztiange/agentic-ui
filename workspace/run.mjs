@@ -1,0 +1,194 @@
+// @ts-check
+/**
+ * workspace 的运行入口：一个进程，三个页面插件（hello-world + quotes + files），一份共享渲染层。
+ *
+ * 演示的链还是三跳：
+ *
+ *   1. 会话：`POST /agentic/select` 把一条任务变成会话（框架的会话必须有任务身份）；
+ *   2. 工具：助手调 `greet_ui_hello_world` / `greet_ui_market_quotes`（示例里由 `/dev/tool` 代替模型按下）；
+ *   3. 事件：框架发 `navigate`，壳按 view 查表画出页面并回 `ack`。
+ *
+ *   node workspace/run.mjs            # 起在 127.0.0.1:7802
+ *   node workspace/run.mjs --port 7900
+ *
+ * 加一个页面不改这个文件：插件进 `compose.mjs`，view 进 `views.mjs`。
+ * `/dev/*` 不在框架契约里，只是把「模型侧调工具」也变成可 curl 的；正式宿主不提供。
+ */
+import { PROTOCOL_VERSION, createAgenticHost } from '../src/index.mjs'
+import { createTestHostPort } from '../src/testing/host.mjs'
+import { NAMESPACE, TASK, createDemoDomain } from './compose.mjs'
+import { serveExamples } from './static.mjs'
+
+const options = { port: 7802, workspace: '/tmp/agenticui-workspace' }
+const argv = process.argv.slice(2)
+for (let index = 0; index < argv.length; index += 1) {
+  const arg = argv[index]
+  if (arg === '--port') {
+    index += 1
+    options.port = Number(argv[index])
+    if (!Number.isInteger(options.port) || options.port <= 0 || options.port > 65535) {
+      console.error('--port 需要 1-65535 的整数')
+      process.exit(2)
+    }
+  } else if (arg === '--workspace') {
+    index += 1
+    options.workspace = String(argv[index] ?? '')
+  } else if (arg === '--help' || arg === '-h') {
+    console.log('用法：node workspace/run.mjs [--port 7802] [--workspace /tmp/agenticui-workspace]')
+    process.exit(0)
+  } else {
+    console.error(`未知参数：${arg}（--help 看用法）`)
+    process.exit(2)
+  }
+}
+
+const domain = createDemoDomain()
+const port = createTestHostPort()
+
+const host = createAgenticHost({
+  // 组合根：宿主只声明用哪些插件，登记与适配器由组合器成对产生
+  plugins: domain,
+  host: port,
+  workspace: options.workspace,
+  onEvent: (event) => {
+    const { kind, at, ...rest } = event
+    console.log(`[event] ${String(kind)} ${JSON.stringify(rest)}`)
+  },
+})
+
+await host.ready
+const dispose = host.mount()
+
+// ───────────── dev 端点：让「模型调工具」也能用 curl 驱动 ─────────────
+
+port.http.route('/dev', async (req, res) => {
+  try {
+    const url = new URL(String(req.url ?? '/'), 'http://localhost')
+    const rest = url.pathname.replace(/^\/dev\/?/, '')
+    const method = String(req.method ?? 'GET').toUpperCase()
+    if (method === 'GET' && rest === 'tools') {
+      send(res, 200, { ok: true, tools: [...port.inspect.tools.keys()] })
+      return
+    }
+    if (method === 'GET' && rest === 'context') {
+      // 没模型时也能看「模型下一轮会看到什么」：把 prompt 段按 order 拼起来（空段省略）。
+      // 观察不消费：选中段用只读快照（`selectionSectionOf`），不能借调试把待发选中清掉。
+      const sessionId = url.searchParams.get('sessionId')
+      const sections = host
+        .promptSections()
+        .map((section) => ({
+          name: section.name,
+          order: section.order,
+          text: section.name.endsWith(':selection-context')
+            ? host.selectionSectionOf(sessionId)
+            : section.text({ sessionId }),
+        }))
+        .filter((section) => section.text !== '')
+        .sort((left, right) => left.order - right.order)
+      send(res, 200, { ok: true, sessionId, sections, text: sections.map((section) => section.text).join('\n\n') })
+      return
+    }
+    if (method === 'POST' && rest === 'tool') {
+      const body = await readJson(req)
+      const name = typeof body.name === 'string' ? body.name : ''
+      if (name === '') throw new Error('缺少 name')
+      const sessionId = typeof body.sessionId === 'string' ? body.sessionId : null
+      send(res, 200, { ok: true, result: await port.callTool(name, body.args ?? {}, sessionId) })
+      return
+    }
+    send(res, 404, { ok: false, code: 'unknown-route', message: `dev 端点没有 ${url.pathname}` })
+  } catch (error) {
+    send(res, 400, { ok: false, code: 'dev-error', message: String(/** @type {any} */ (error)?.message ?? error) })
+  }
+})
+
+// ───────────── 壳：一个前缀托管 workspace/ 与 plugins/ 里的壳与 view 模块，入口用 302 指过去 ─────────────
+
+port.http.route('/examples', serveExamples)
+redirect(port, '/ui', '/examples/workspace/ui/index.html')
+redirect(port, '/live-ui', '/examples/workspace/ui/live.html')
+
+const { url, close } = await port.listen(options.port)
+
+console.log(`
+workspace 已在 ${url} 运行（协议 v${PROTOCOL_VERSION}，前缀 /agentic）
+  命名空间   ${NAMESPACE}
+  插件       hello-world、quotes、files（面与 view 都在各自目录里）
+  工具       ${host.toolSpecs().map((spec) => spec.name).join(', ')}
+  任务       ${TASK.id}（假任务，只为让会话有身份）
+  dev 端点   GET  /dev/tools
+             GET  /dev/context?sessionId=<id>             ← 看模型下一轮会看到的 prompt 段
+             POST /dev/tool  { name, args?, sessionId? }   ← 模拟模型调工具（仅示例）
+  壳         ${url}/ui/      ← 自建壳：按钮代替模型，文件面可勾选「添加到对话」
+             ${url}/live-ui/ ← 真会话壳：由 DSH 集成页跳来，这里没有按钮
+
+手工走一遍（另开终端）：
+  curl -s ${url}/agentic/status | python3 -m json.tool
+  curl -s -N ${url}/agentic/events        # 另开一个窗口，看 navigate / selection-changed 事件
+  curl -s -X POST ${url}/agentic/select -H 'content-type: application/json' -d '{"taskId":"${TASK.id}"}'
+  curl -s -X POST ${url}/dev/tool -H 'content-type: application/json' -d '{"name":"greet_ui_files_browse","sessionId":"<上一步的 sessionId>"}'
+  curl -s -X POST ${url}/agentic/selection -H 'content-type: application/json' -d '{"sessionId":"<同上>","surface":"files.browse","items":[{"id":"<绝对路径>","label":"<相对路径>"}]}'
+  curl -s '${url}/dev/context?sessionId=<同上>' | python3 -m json.tool   # 选中应出现在 prompt 段里
+
+Ctrl-C 退出（内存数据不落盘；选中也只是待发附件：随下一条 prompt 带入一次即清，刷新页面 chips 即消失）。
+`)
+
+let closed = false
+async function shutdown() {
+  if (closed) return
+  closed = true
+  await dispose()
+  await close()
+  process.exit(0)
+}
+process.on('SIGINT', () => {
+  void shutdown()
+})
+process.on('SIGTERM', () => {
+  void shutdown()
+})
+
+/** 只需要路由能力的宿主端口：避免把测试端口的整个推断类型拖进 JSDoc。 */
+/**
+ * @typedef {{ http: { route: (prefix: string, handler: (req: any, res: any) => Promise<void>) => () => void } }} RoutablePort
+ */
+
+/**
+ * 入口 302：页面里的相对 import 会继续落在 /examples 下，静态资源只走那一个前缀。
+ * @param {RoutablePort} testPort
+ * @param {string} from
+ * @param {string} to
+ */
+function redirect(testPort, from, to) {
+  testPort.http.route(from, async (/** @type {any} */ _req, /** @type {any} */ res) => {
+    res.writeHead(302, { location: to, 'cache-control': 'no-store' })
+    res.end()
+  })
+}
+
+/**
+ * @param {any} res
+ * @param {number} status
+ * @param {unknown} payload
+ */
+function send(res, status, payload) {
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' })
+  res.end(JSON.stringify(payload))
+}
+
+/**
+ * @param {any} req
+ * @returns {Promise<Record<string, any>>}
+ */
+async function readJson(req) {
+  /** @type {Buffer[]} */
+  const chunks = []
+  for await (const chunk of req) chunks.push(Buffer.from(chunk))
+  const text = Buffer.concat(chunks).toString('utf8').trim()
+  if (text === '') return {}
+  const parsed = JSON.parse(text)
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('请求体必须是 JSON 对象')
+  }
+  return parsed
+}

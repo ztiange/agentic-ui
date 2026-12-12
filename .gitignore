@@ -1,0 +1,2 @@
+# 本机依赖（运行期零依赖；devDependencies 只用于类型检查与打包）
+node_modules/
