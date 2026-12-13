@@ -3,14 +3,30 @@
     "target": "ES2023",
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
-    // DOM: plugins 与 workspace 里的 view 模块是浏览器代码（document/Element），框架 src 不用它们
+    // 共享组件和静态壳需要浏览器类型。
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "types": ["node"],
     "allowJs": true,
     "checkJs": true,
+    // Node 24 直接跑 .ts（只剥离类型）：相对 import 必须写 .ts 后缀，检查期同样认它
+    "allowImportingTsExtensions": true,
     "noEmit": true,
+    "jsx": "react-jsx",
     "strict": true,
     "skipLibCheck": true
   },
-  "include": ["src/**/*.mjs", "plugins/**/*.mjs", "workspace/**/*.mjs", "test/**/*.mjs"]
+  // 插件两端与静态壳的挂载代码共享检查配置。
+  "include": [
+    "src/**/*.ts",
+    "plugins/**/*.ts",
+    "plugins/**/*.tsx",
+    "plugins/**/*.mjs",
+    "workspace/*.ts",
+    "workspace/render/**/*.mjs",
+    "workspace/render/**/*.ts",
+    "workspace/views.mjs",
+    "test/**/*.ts"
+  ],
+  // dsh 子工程自带 tsconfig.client.json / tsconfig.dsh.json，依赖 @deepseek-ai 类型，不归根配置
+  "exclude": ["node_modules", "workspace/dsh"]
 }

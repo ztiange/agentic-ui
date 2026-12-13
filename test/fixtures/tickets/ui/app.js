@@ -1,10 +1,13 @@
 // 样例域的 UI 壳：只做契约规定的五件事 —— 消费事件、渲染提案、应用导航并回执、
 // 展示确认摘要、把落锤按钮交到人手里。它不产生业务写：所有写都走 /agentic/confirm 的两次调用。
 //
-// 没有前端框架、没有构建步骤：直接由 run.mjs 以静态文件托管。
+// 没有前端框架、没有构建步骤：直接由 run.ts 以静态文件托管。
 // 任务清单、界面登记、草稿字段全部从 HTTP 读，不在前端写第二套形状。
 
 const API = '/agentic'
+const VERSION = 3
+let generation = 0
+let stream = null
 // 调试用端点：只存在于样例域，不在框架契约里（真实宿主不提供）
 const DEV = '/dev'
 
@@ -29,7 +32,10 @@ const $ = (id) => /** @type {HTMLElement} */ (document.getElementById(id))
 async function send(url, init = {}) {
   const response = await fetch(url, {
     method: init.method ?? 'GET',
-    headers: init.body === undefined ? undefined : { 'content-type': 'application/json' },
+    headers: {
+      'x-agentic-protocol': String(VERSION),
+      ...(init.body === undefined ? {} : { 'content-type': 'application/json' }),
+    },
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
   })
   const text = await response.text()
@@ -58,15 +64,13 @@ async function callTool(body) {
 async function boot() {
   wire()
   await loadStatus()
-  await loadSurfaces()
-  await loadTasks()
-  connectEvents()
+  if (state.status) await loadTasks()
 }
 
 async function loadStatus() {
   const { body } = await api('/status')
-  if (!body?.ok) {
-    toast('握手失败：' + JSON.stringify(body), 'err')
+  if (!body?.ok || body.protocolVersion !== VERSION) {
+    toast('握手失败，需要协议 v3：' + JSON.stringify(body), 'err')
     return
   }
   state.status = body
@@ -82,7 +86,9 @@ async function loadStatus() {
 }
 
 async function loadSurfaces() {
-  const { body } = await api('/surfaces')
+  const active = generation
+  const { body } = await api('/surfaces?sessionId=' + encodeURIComponent(state.sessionId))
+  if (active !== generation) return
   state.surfaces = body?.surfaces ?? []
   renderSurfaces()
   const select = /** @type {HTMLSelectElement} */ ($('dev-surface'))
@@ -98,29 +104,50 @@ async function loadSurfaces() {
 }
 
 async function loadTasks() {
+  const active = generation
   const { body } = await api('/tasks')
+  if (active !== generation) return
   state.tasks = body?.items ?? []
   renderTasks()
 }
 
 async function loadDetail() {
   if (state.taskId === null) return
+  const active = generation
   const { body } = await api(`/tasks/${encodeURIComponent(state.taskId)}`)
-  if (body?.ok) state.detail = body.detail
+  if (active === generation && body?.ok) state.detail = body.detail
 }
 
 async function selectTask(taskId) {
+  const active = ++generation
+  stream?.close()
+  stream = null
+  state.sessionId = state.taskId = state.detail = state.current = state.pending = null
+  state.proposals.clear()
+  state.form = {}
+  state.surfaces = []
+  $('events').replaceChildren()
+  $('panel-body').replaceChildren()
+  $('toast').hidden = true
+  $('pill-session').textContent = '正在切换会话'
+  $('dev-error').hidden = true
+  $('dev-surface').replaceChildren()
+  $('dev-draft').value = $('dev-params').value = '{}'
+  renderSurfaces()
+  renderPanel()
   const { status, body } = await api('/select', { method: 'POST', body: { taskId } })
+  if (active !== generation) return
   if (status !== 200 || !body?.ok) {
+    $('pill-session').textContent = '未选中任务'
     toast(`${body?.code ?? status}：${body?.message ?? '选中任务失败'}`, 'err')
     return
   }
   state.sessionId = body.sessionId
   state.taskId = taskId
   state.detail = body.detail
-  state.current = null
-  state.pending = null
-  state.form = {}
+  await loadSurfaces()
+  if (active !== generation) return
+  connectEvents(body.sessionId)
   $('pill-session').textContent = `会话 ${body.sessionId}`
   $('pill-session').className = 'pill ok'
   renderTasks()
@@ -130,9 +157,11 @@ async function selectTask(taskId) {
 
 // ───────────── 事件 ─────────────
 
-function connectEvents() {
-  const source = new EventSource(API + '/events')
+function connectEvents(sessionId) {
+  const source = new EventSource(`${API}/events?protocol=${VERSION}&sessionId=${encodeURIComponent(sessionId)}`)
+  stream = source
   source.onopen = () => {
+    if (source !== stream) return
     const pill = $('pill-ready')
     pill.textContent = state.status?.ready === false ? `未就绪：${state.status?.error?.code ?? ''}` : '就绪 · 事件流已连'
     pill.className = state.status?.ready === false ? 'pill err' : 'pill ok'
@@ -144,14 +173,15 @@ function connectEvents() {
     } catch {
       return
     }
+    if (source !== stream || event?.sessionId !== state.sessionId) return
     logEvent(event)
-    const mine = state.sessionId === null || event.sessionId === state.sessionId
-    if (event.kind === 'navigate' && mine) onNavigate(event)
-    if (event.kind === 'proposal' && mine) onProposal(event)
+    if (event.kind === 'navigate') onNavigate(event)
+    if (event.kind === 'proposal') onProposal(event)
     if (event.kind === 'proposal-settled') onProposalSettled(event)
     if (event.kind === 'task-changed') onTaskChanged(event)
   }
   source.onerror = () => {
+    if (source !== stream) return
     const pill = $('pill-ready')
     pill.textContent = '事件流断开'
     pill.className = 'pill err'
@@ -168,11 +198,18 @@ function onNavigate(event) {
   state.pending = null
   state.form = {}
   // 已经收到过这份面的草稿就不重复覆盖：由人点「采用」再填
-  renderPanel()
-  void ack(event.commandId, 'applied')
+  try {
+    renderPanel()
+    void ack(event.commandId, 'applied')
+  } catch {
+    state.current = null
+    void ack(event.commandId, 'unavailable')
+    toast('面板渲染失败', 'err')
+  }
 }
 
 function onProposal(event) {
+  state.proposals.clear()
   state.proposals.set(event.surface, { proposalId: event.proposalId, payload: event.payload })
   renderSurfaces()
   renderPanel()
@@ -191,9 +228,11 @@ function onProposalSettled(event) {
 
 function onTaskChanged(event) {
   void (async () => {
+    const active = generation
     if (event.taskId === state.taskId) {
       // 当前任务变了：先把详情刷新到最新，再刷清单（清单的置顶行取自详情）
       await loadDetail()
+      if (active !== generation) return
       state.pending = null
       renderPanel()
     }
@@ -202,7 +241,9 @@ function onTaskChanged(event) {
 }
 
 async function ack(commandId, status) {
-  const { body } = await api('/navigate/ack', { method: 'POST', body: { commandId, status } })
+  const active = generation
+  const { body } = await api('/navigate/ack', { method: 'POST', body: { sessionId: state.sessionId, commandId, status } })
+  if (active !== generation) return
   if (body?.ok !== true) logEvent({ kind: 'ack-failed', detail: body })
 }
 
@@ -560,10 +601,12 @@ function renderConfirmation() {
 // ───────────── 动作 ─────────────
 
 async function settleProposal(surface, proposal, outcome) {
+  const active = generation
   const { body } = await api('/proposals/settle', {
     method: 'POST',
     body: { sessionId: state.sessionId, proposalId: proposal.proposalId, outcome },
   })
+  if (active !== generation) return
   if (body?.ok !== true) {
     toast(`采用失败：${JSON.stringify(body)}`, 'err')
     return
@@ -576,6 +619,7 @@ async function settleProposal(surface, proposal, outcome) {
 }
 
 async function commit(surface, action) {
+  const active = generation
   let input
   try {
     input = collectInput(surface)
@@ -587,6 +631,7 @@ async function commit(surface, action) {
     method: 'POST',
     body: { sessionId: state.sessionId, taskId: state.taskId, action, input },
   })
+  if (active !== generation) return
   if (status !== 200 || body?.ok !== true) {
     toast(`${body?.code ?? status}：${body?.message ?? '落锤失败'}`, 'err')
     return
@@ -600,6 +645,7 @@ async function commit(surface, action) {
 }
 
 async function confirmSubmit() {
+  const active = generation
   const pending = state.pending
   if (pending === null) return
   const { status, body } = await api('/confirm', {
@@ -612,10 +658,12 @@ async function confirmSubmit() {
       confirmationId: pending.confirmationId,
     },
   })
+  if (active !== generation) return
   if (status !== 200 || body?.ok !== true) {
     state.pending = null
     renderPanel()
     await loadDetail()
+    if (active !== generation) return
     renderPanel()
     toast(`${body?.code ?? status}：${body?.message ?? '确认失败'}`, 'err')
     return
@@ -624,20 +672,25 @@ async function confirmSubmit() {
 }
 
 async function afterCommit(body) {
+  const active = generation
   state.pending = null
   // 先读详情再读清单：办结的任务会从开放清单消失，清单刷新时要拿到最新状态
   await loadDetail()
+  if (active !== generation) return
   await loadTasks()
+  if (active !== generation) return
   renderPanel()
   toast(`已提交：${JSON.stringify(body.data ?? {})}`, 'ok')
 }
 
 async function openSurface(surface, params) {
-  if (state.sessionId === null) {
-    toast('先选中一条任务：界面动作都要落在会话上', 'err')
+  const active = generation
+  if (state.sessionId === null || stream?.readyState !== EventSource.OPEN) {
+    toast('请等待事件流连接，先选中一条任务：界面动作都要落在会话上', 'err')
     return
   }
   const { body } = await callTool({ name: toolNameOf(surface), args: params, sessionId: state.sessionId })
+  if (active !== generation) return
   const result = body?.result
   if (result?.status !== 'ok') {
     toast(`打开失败：${result?.message ?? JSON.stringify(body)}`, 'err')
@@ -679,13 +732,14 @@ function readJsonArea(id) {
 }
 
 async function devTool(withDraft) {
+  const active = generation
   const select = /** @type {HTMLSelectElement} */ ($('dev-surface'))
   const surface = state.surfaces.find((item) => item.id === select.value)
   if (surface === undefined) return
   const error = $('dev-error')
   error.hidden = true
-  if (state.sessionId === null) {
-    error.textContent = '先在左栏选中一条任务'
+  if (state.sessionId === null || stream?.readyState !== EventSource.OPEN) {
+    error.textContent = '先选中任务并等待事件流连接'
     error.hidden = false
     return
   }
@@ -693,11 +747,13 @@ async function devTool(withDraft) {
     const args = readJsonArea('dev-params')
     if (withDraft) args.draft = readJsonArea('dev-draft')
     const { body } = await callTool({ name: toolNameOf(surface), args, sessionId: state.sessionId })
+    if (active !== generation) return
     if (body?.result?.status !== 'ok') {
       error.textContent = body?.result?.message ?? JSON.stringify(body)
       error.hidden = false
     }
   } catch (caught) {
+    if (active !== generation) return
     error.textContent = String(caught.message ?? caught)
     error.hidden = false
   }

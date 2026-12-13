@@ -3,32 +3,47 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>agenticui workspace · 自建壳</title>
+  <title>Agentic UI · 插件工作台</title>
   <link rel="stylesheet" href="./style.css" />
 </head>
 <body data-mode="dev">
   <main class="shell">
     <header class="head">
       <div class="brand">
-        <strong>agenticui workspace</strong>
-        <span>自建壳 · 按钮代替模型</span>
-        <span id="status">连接中…</span>
+        <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#2857cb"/><path d="m7 13 9-5 9 5-9 5Z" fill="white"/><path d="m7 18 9 5 9-5" stroke="white" stroke-width="2.4" fill="none" stroke-linejoin="round"/></svg>
+        <strong>Agentic UI</strong><span>插件工作台</span>
       </div>
-      <div class="tools">助手工具 <code id="tool-name">…</code></div>
-      <p class="hint">
-        这一页没有模型：按钮替你在对话里说一句话，再由框架发出 navigate 事件。
-        页面从 <code>views.mjs</code> 来，壳里没有 <code>if (view === ...)</code>。
-      </p>
+      <span id="status" role="status">连接中…</span>
     </header>
-
-    <div class="row" id="says"></div>
-    <p class="note" id="say-note"></p>
-
-    <section class="stage" id="stage">
-      <span class="idle">还没有打开任何界面：这个框里的东西只能由 navigate 事件放进来</span>
+    <nav aria-label="切换会话">
+      <button id="visual" aria-pressed="true">会话 A · 交互视图</button>
+      <button id="text" aria-pressed="false">会话 B · 仅文字</button>
+    </nav>
+    <div class="layout">
+      <section class="controls panel">
+        <h2>模拟提问</h2>
+        <div id="says"></div>
+        <form id="runner">
+          <label>调用工具<select id="tool"></select></label>
+          <div id="args"></div>
+          <button type="submit" id="run" disabled>运行工具 <span>↗</span></button>
+        </form>
+        <p class="note" id="say-note" role="status"></p>
+      </section>
+      <section class="panel preview">
+        <h2>会话预览 <span id="session"></span></h2>
+        <div id="answer" hidden></div>
+        <div class="stage" id="stage"></div>
+        <div id="attachment" hidden></div>
+      </section>
+    </div>
+    <section class="panel diagnostics">
+      <div><h2>事件记录</h2>
+        <button id="peek">预览提示词</button><button id="consume">模拟下一轮</button>
+      </div>
+      <pre id="prompt" hidden></pre>
+      <ol id="log" class="log"></ol>
     </section>
-
-    <ol class="log" id="log"></ol>
   </main>
   <script type="module" src="./app.js"></script>
 </body>

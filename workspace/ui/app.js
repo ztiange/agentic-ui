@@ -1,219 +1,289 @@
-// @ts-check
-/**
- * 壳：握手 →（自建壳才建会话）→ 订阅事件 → 按 view 渲染 → 回执。
- *
- * 它不认识任何具体页面：页面从 `VIEWS` 来，渲染交给 view 注册表。
- * 加一个页面时，这个文件一行都不用改 —— 这是这次重构要守住的那条线。
- *
- * 两种用法共用这一份脚本，由 `<body data-mode>` 区分：
- * - `dev`：没有模型，按钮代替「用户说了一句话、模型从中取出工具入参」；
- * - `live`：真会话（DSH），会话由人在对话里开，工具由模型自己决定调。
- */
 import { createViewRegistry, el, VIEW_STYLES } from '../render/views.mjs'
-import { DEMO_UTTERANCES, VIEWS } from '../views.mjs'
+import { DEMO_UTTERANCES, VIEWS } from '../build/views.js'
 
-const API = '/agentic'
-const DEV = '/dev'
-/** `dev` 才有建会话与演示按钮；`live` 只订阅事件。 */
-const MODE = document.body.dataset.mode === 'live' ? 'live' : 'dev'
-
-const state = {
-  sessionId: null,
-  toolPrefix: 'greet',
-  /**
-   * 会话单份选中：框架端按会话保存、新选择整体覆盖旧选择，壳只在本地镜像一份。
-   * `surface` 决定 chips 归属：换面后旧的选中不显示，但框架里仍算这个会话的上下文。
-   * @type {{ sessionId: string|null, surface: string|null, items: { id: string, label: string }[] }}
-   */
-  selection: { sessionId: null, surface: null, items: [] },
-}
+const dev = document.body.dataset.mode === 'dev'
 const views = createViewRegistry(VIEWS)
+const $ = id => document.getElementById(id)
+const stage = $('stage')
+const VERSION = 3
+let active
+document.head.append(el('style', '', VIEW_STYLES))
 
-const $ = (id) => document.getElementById(id)
-
-/**
- * @param {string} url
- * @param {{ method?: string, body?: unknown }} [init]
- */
-async function request(url, init = {}) {
+async function request(url, body) {
   const response = await fetch(url, {
-    method: init.method ?? 'GET',
-    credentials: 'same-origin',
-    headers: init.body === undefined ? undefined : { 'content-type': 'application/json' },
-    body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    method: body === undefined ? 'GET' : 'POST',
+    headers: { 'x-agentic-protocol': String(VERSION), 'content-type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
   })
-  return { status: response.status, body: await response.json().catch(() => null) }
+  const data = await response.json()
+  if (!response.ok || !data.ok) throw new Error(data.message || '请求失败')
+  return data
 }
 
-const api = (path, init) => request(API + path, init)
-
-/** 页面样式与壳样式分开放：view 的样式随注册表一起走，两个壳长得一样。 */
-function injectViewStyles() {
-  if (document.querySelector('style[data-agentic-views]') !== null) return
-  const tag = document.createElement('style')
-  tag.dataset.agenticViews = 'shared'
-  tag.textContent = VIEW_STYLES
-  document.head.append(tag)
-}
-
-/** @param {string} line */
-function log(line) {
-  const item = el('li', '', line)
+function log(text) {
+  const item = el('li', '', text)
+  item.prepend(el('time', '', new Date().toLocaleTimeString('zh-CN', { hour12: false })))
   $('log').prepend(item)
-  while ($('log').children.length > 6) $('log').lastElementChild?.remove()
+  while ($('log').children.length > 16) $('log').lastElementChild.remove()
 }
 
-// 工具名由登记派生：<前缀>_ui_<面 id 把 . - 换成 _>。面 id 从 /surfaces 读，壳不自己拼。
-/** @param {string} surfaceId */
-function toolNameOf(surfaceId) {
-  return `${state.toolPrefix}_ui_${String(surfaceId ?? '').replace(/[.-]/g, '_')}`
+function note(text, error = false) {
+  if (!dev) return
+  $('say-note').textContent = text
+  $('say-note').dataset.error = String(error)
+}
+
+function connection(session, connected) {
+  if (active !== session) return
+  session.connected = connected
+  $('status').textContent = connected ? '事件流已连 · v3' : '等待事件流连接'
+  $('status').dataset.connected = String(connected)
+  if (dev) {
+    const disabled = !connected || session.busy || !session.specs?.length
+    for (const button of document.querySelectorAll('#says button, #runner input, #runner button, #runner select')) {
+      button.disabled = disabled
+    }
+  }
+}
+
+// 参数表单来自工具 Schema。按钮提供可直接执行的例子，手动输入也走同一分派。
+function configure(session, name, defaults = {}) {
+  const spec = session.specs.find(item => item.name === name)
+  $('args').replaceChildren()
+  if (!spec) return
+  $('tool').value = spec.name
+  for (const button of $('says').children) button.setAttribute('aria-pressed', String(button.dataset.name === name))
+  for (const [key, field] of Object.entries(spec.parameters.properties ?? {})) {
+    const label = el('label', '', field.description || key)
+    const input = el('input')
+    input.name = key
+    input.type = ['integer', 'number'].includes(field.type) ? 'number' : 'text'
+    if (field.type === 'number') input.step = 'any'
+    if (field.minimum !== undefined) input.min = field.minimum
+    if (field.maximum !== undefined) input.max = field.maximum
+    if (field.maxLength !== undefined) input.maxLength = field.maxLength
+    input.required = spec.parameters.required?.includes(key) ?? false
+    const value = defaults[key] ?? field.default
+    input.value = value === undefined ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value)
+    input.placeholder = field.type === 'array' ? 'JSON 数组' : input.required ? '必填' : '可选'
+    label.append(input)
+    $('args').append(label)
+  }
+}
+
+function controls(session) {
+  const { specs } = session
+  if (!specs.length) note('当前启用的插件没有提供文字查询工具。')
+  $('tool').replaceChildren(...specs.map(spec => new Option(spec.name, spec.name)))
+  const examples = DEMO_UTTERANCES.flatMap(item => {
+    const spec = specs.find(s => s.surfaceId === item.surfaceId) ?? specs.find(s => s.name === item.queryTool)
+    return spec ? [{ ...item, name: spec.name }] : []
+  })
+  for (const item of examples) {
+    const button = el('button', '', item.say)
+    button.dataset.name = item.name
+    button.onclick = () => {
+      configure(session, item.name, item.args)
+      $('runner').requestSubmit()
+    }
+    $('says').append(button)
+  }
+  $('tool').onchange = () => configure(session, $('tool').value)
+  const initial = examples.find(item => item.queryTool) ?? examples[0]
+  configure(session, initial?.name ?? specs[0]?.name, initial?.args)
+  $('runner').onsubmit = async event => {
+    event.preventDefault()
+    if (session.busy || !session.connected || session !== active) return
+    const name = $('tool').value
+    const spec = specs.find(s => s.name === name)
+    const args = {}
+    session.busy = true
+    connection(session, true)
+    note('正在查询…')
+    log('调用 ' + name)
+    try {
+      for (const input of $('args').querySelectorAll('input')) {
+        if (!input.value.trim()) continue
+        const type = spec.parameters.properties[input.name].type
+        args[input.name] = type === 'string' ? input.value : JSON.parse(input.value)
+      }
+      const { result } = await request('/dev/tool', { name, args, sessionId: session.id })
+      if (session !== active) return
+      if (result.status !== 'ok') throw new Error(result.message)
+      if (spec.kind === 'read') {
+        $('answer').textContent = result.data?.summary ?? JSON.stringify(result.data, null, 2)
+        $('answer').hidden = false
+        stage.querySelector('.idle')?.remove()
+        note('已返回文字结果')
+        log('查询完成 · 无导航')
+      } else {
+        note(session.ack?.id === result.data.commandId ? session.ack.text : '已派发，等待界面回执')
+      }
+    } catch (error) {
+      if (session !== active) return
+      note(error.message, true)
+      log('调用失败 · ' + error.message)
+    } finally {
+      session.busy = false
+      connection(session, session.connected)
+    }
+  }
+}
+
+function context(session) {
+  const { surface, surfaceSpec } = session.event
+  return {
+    surfaceSpec,
+    selected: session.selection?.surface === surface ? session.selection.items : [],
+    saveSelection: items => save(session, surface, items),
+  }
+}
+
+async function save(session, surface, items) {
+  if (session !== active) return
+  if (dev) $('prompt').hidden = true
+  const previous = session.selection
+  const result = await request('/agentic/selection', { sessionId: session.id, surface, items })
+  if (active === session && previous === session.selection) selection(session, result)
+}
+
+function selection(session, event) {
+  session.selection = event
+  if (session.event) views.update(stage, context(session))
+  if (!dev) return
+  if (event.items.length) $('prompt').hidden = true
+  const box = $('attachment')
+  box.hidden = !event.items.length
+  box.textContent = '下一轮引用 · ' + event.items.map(item => item.label).join('、')
+  const clear = el('button', '', '移除引用')
+  clear.onclick = () => save(session, event.surface, []).catch(error => note(error.message, true))
+  box.append(clear)
+}
+
+async function navigate(session, event) {
+  session.event = event
+  if (dev) $('answer').hidden = true
+  let status = 'unavailable'
+  try {
+    const view = views.render(stage, event, context(session))
+    if (view) status = 'applied'
+    log(`navigate · ${event.surface} → ${view ?? '缺少视图'}`)
+  } catch {
+    views.clear(stage)
+    stage.append(el('div', 'agentic-unknown', '视图加载失败'))
+    if (typeof event.target?.params?.summary === 'string') {
+      stage.append(el('div', 'fallback', event.target.params.summary))
+    }
+  }
+  try {
+    await request('/agentic/navigate/ack', { sessionId: session.id, commandId: event.commandId, status })
+    if (session !== active || session.event !== event) return
+    const text = status === 'applied' ? '视图已挂载' : '视图不可用'
+    session.ack = { id: event.commandId, text }
+    note(text, status !== 'applied')
+    log('ack · ' + status)
+  } catch (error) {
+    if (active === session) log('回执失败 · ' + error.message)
+  }
+}
+
+async function openSession(id, mode) {
+  // 每次切换都生成新对象。A → B → A 时，第一次 A 的迟到响应也不能更新当前面板。
+  active?.source?.close()
+  const session = { id, mode, connected: false }
+  active = session
+  views.clear(stage)
+  $('log').replaceChildren()
+  if (dev) {
+    for (const key of ['prompt', 'attachment', 'answer']) {
+      $(key).hidden = true
+      $(key).replaceChildren()
+    }
+    for (const key of ['says', 'args', 'tool']) $(key).replaceChildren()
+    for (const key of ['visual', 'text']) $(key).setAttribute('aria-pressed', String(key === mode))
+    $('session').textContent = id
+    note('可直接点击提问，也可以修改参数后运行。')
+  }
+  connection(session, false)
+  const idle = el('div', 'idle')
+  idle.append(el('strong', '', mode === 'text' ? '等待文字查询' : '等待界面请求'),
+    el('span', '', dev ? '运行工具后，结果将出现在这里' : '请在工作台会话里提问'))
+  stage.append(idle)
+  try {
+    const query = '?sessionId=' + encodeURIComponent(id)
+    await request('/agentic/surfaces' + query)
+    if (active !== session) return
+    if (dev) {
+      const tools = await request('/dev/tools' + query)
+      if (active !== session) return
+      session.specs = tools.specs
+      controls(session)
+      connection(session, false)
+    }
+    const source = new EventSource('/agentic/events' + query + '&protocol=' + VERSION)
+    session.source = source
+    source.onopen = () => {
+      if (session !== active) return
+      connection(session, true)
+      log('事件流已连 · ' + id)
+      // 先订阅再读快照，避免在切换和断线期间丢失引用变化。
+      const previous = session.selection
+      request((dev ? '/dev/tools' : '/agentic-workspace/selection') + query).then(data => {
+        if (session !== active || session.selection !== previous) return
+        if (data.selection || previous) selection(session, data.selection ?? { items: [], surface: null })
+      }).catch(error => {
+        if (session === active) log('引用恢复失败 · ' + error.message)
+      })
+    }
+    source.onerror = () => connection(session, false)
+    source.onmessage = message => {
+      if (session !== active) return
+      const event = JSON.parse(message.data)
+      if (event.sessionId !== id) return
+      if (event.kind === 'navigate') void navigate(session, event)
+      if (event.kind === 'selection-changed') {
+        selection(session, event)
+        log('selection-changed · ' + event.items.length + ' 项')
+      }
+    }
+  } catch (error) {
+    if (active === session) stage.textContent = error.message
+  }
+}
+
+async function prompt(consume) {
+  const session = active
+  if (!session) return
+  try {
+    const result = consume
+      ? await request('/dev/prompt', { sessionId: session.id })
+      : await request('/dev/context?sessionId=' + encodeURIComponent(session.id))
+    if (active !== session) return
+    $('prompt').textContent = result.text || '当前会话无额外提示词'
+    $('prompt').hidden = false
+    log(consume ? '模拟下一轮 · 已组装提示词' : '预览提示词 · 保留选中项')
+  } catch (error) {
+    if (session === active) note(error.message, true)
+  }
 }
 
 async function boot() {
-  injectViewStyles()
-  const { body: status } = await api('/status')
-  if (status?.ok !== true) {
-    $('status').textContent = '握手失败：/agentic 没挂上，或这一页没通过栅栏'
-    return
+  const status = await request('/agentic/status')
+  if (status.protocolVersion !== VERSION) throw new Error('协议版本不一致')
+  if (!dev) {
+    const id = new URLSearchParams(location.search).get('sessionId')
+    if (!id) throw new Error('请从工作台打开当前会话的独立页面')
+    return openSession(id, 'live')
   }
-  state.toolPrefix = typeof status.toolPrefix === 'string' ? status.toolPrefix : 'greet'
-  $('status').textContent =
-    MODE === 'dev'
-      ? `协议 v${status.protocolVersion} · ${status.identity?.displayName ?? status.identity?.accountId ?? '未署名'}`
-      : `协议 v${status.protocolVersion} · ${status.namespace} · ${status.surfaceCount} 个面`
-
-  // 自建壳没有模型：先建一条会话，再用按钮替模型按下工具
-  if (MODE === 'dev') await bootSession()
-  connectEvents()
-}
-
-async function bootSession() {
-  const { body: surfaces } = await api('/surfaces')
-  const registered = (surfaces?.surfaces ?? []).map((item) => item.id)
-  $('tool-name').textContent = registered.map(toolNameOf).join(' / ')
-
-  // 会话必须有任务身份：框架的绑定键是 命名空间 + 账号 + 任务。这里只有那一条假任务。
-  const { body: tasks } = await api('/tasks')
-  const task = tasks?.items?.[0]
-  if (task === undefined) {
-    $('status').textContent = '没有任务可挂'
-    return
-  }
-  const { body: selected } = await api('/select', { method: 'POST', body: { taskId: task.id } })
-  state.sessionId = selected?.sessionId ?? null
-  log(`会话 ${state.sessionId} 已建立在任务 ${task.id}`)
-  renderButtons(DEMO_UTTERANCES.filter((item) => registered.includes(item.surfaceId)))
-}
-
-/** @param {{ surfaceId: string, say: string, args: Record<string, unknown> }[]} items */
-function renderButtons(items) {
-  const row = $('says')
-  row.replaceChildren()
-  for (const item of items) {
-    const button = el('button', '', `对助手说：${item.say}`)
-    button.disabled = state.sessionId === null
-    button.addEventListener('click', () => void say(item, /** @type {HTMLButtonElement} */ (button)))
-    row.append(button)
-  }
-}
-
-function connectEvents() {
-  const source = new EventSource(API + '/events')
-  source.onopen = () => log('事件流已连（SSE）')
-  source.onmessage = (message) => {
-    /** @type {any} */
-    let event
-    try {
-      event = JSON.parse(message.data)
-    } catch {
-      return
+  for (const mode of ['visual', 'text']) {
+    const { sessionId } = await request('/dev/session?mode=' + mode, {})
+    $(mode).onclick = () => {
+      if (active?.id !== sessionId) void openSession(sessionId, mode)
     }
-    if (event?.kind === 'selection-changed') {
-      // 选中是会话级状态，别处改了就跟着记；不重画当前卡片，避免冲掉还没提交的勾选
-      if (state.selection.sessionId !== null && event.sessionId === state.selection.sessionId) {
-        state.selection = {
-          sessionId: event.sessionId,
-          surface: typeof event.surface === 'string' ? event.surface : null,
-          items: Array.isArray(event.items) ? event.items : [],
-        }
-      }
-      log(`selection-changed：${event.surface ?? '—'} · ${Array.isArray(event.items) ? event.items.length : 0} 项`)
-      return
-    }
-    if (event?.kind !== 'navigate') return
-    // 壳的全部「界面能力」就在这一句：按 view 查表渲染，未知 view 由注册表画兜底卡片。
-    // ctx 是「壳 → view」的界面选中接口：面声明（selection 规格）、已加入的条目、提交函数。
-    const ctx = {
-      surfaceSpec: event.surfaceSpec ?? null,
-      selected:
-        state.selection.sessionId === event.sessionId && state.selection.surface === event.surface
-          ? state.selection.items
-          : [],
-      saveSelection: selectionSaverFor(String(event.sessionId ?? ''), String(event.surface ?? '')),
-    }
-    const view = views.render($('stage'), event, ctx)
-    log(`navigate ${event.surface} → ${view === null ? '没有对应的 view' : `已画出 ${view}`}`)
-    void acknowledge(String(event.commandId ?? ''))
   }
-  source.onerror = () => log('事件流断开，浏览器会自动重连')
+  $('peek').onclick = () => void prompt(false)
+  $('consume').onclick = () => void prompt(true)
+  $('visual').click()
 }
 
-/**
- * view 的「添加到对话」落到框架：POST 一次整体提交（空数组 = 清空）。
- * 成功后更新本地镜像并返回；失败把错误抛回 view，由视图就地提示。
- * @param {string} sessionId
- * @param {string} surfaceId
- * @returns {(items: { id: string, label: string }[]) => Promise<void>}
- */
-function selectionSaverFor(sessionId, surfaceId) {
-  return async (items) => {
-    if (sessionId === '') throw new Error('事件里没有会话，无法提交选中')
-    const { status, body } = await api('/selection', {
-      method: 'POST',
-      body: { sessionId, surface: surfaceId, items },
-    })
-    if (status !== 200 || body?.ok !== true) {
-      throw new Error(typeof body?.message === 'string' ? body.message : `POST /agentic/selection 返回 ${status}`)
-    }
-    state.selection = { sessionId, surface: body.surface ?? null, items: Array.isArray(body.items) ? body.items : [] }
-    log(
-      state.selection.items.length === 0
-        ? '已清空选中'
-        : `已加入对话：${state.selection.items.map((item) => item.label).join('、')}（随下一条消息带入）`,
-    )
-  }
-}
-
-/** 回执：告诉框架「这个面真的到了人眼前」。没回执的导航不算完成。 */
-/** @param {string} commandId */
-async function acknowledge(commandId) {
-  if (commandId === '') return
-  try {
-    await api('/navigate/ack', { method: 'POST', body: { commandId, status: 'applied' } })
-  } catch {
-    // 回执失败不改变本地画面；框架侧下一次打开会生成新的 commandId
-  }
-}
-
-/**
- * 自建壳的按钮：真实宿主里这一跳是模型自己决定调这个工具。
- * @param {{ surfaceId: string, args: Record<string, unknown> }} item
- * @param {HTMLButtonElement} button
- */
-async function say(item, button) {
-  if (state.sessionId === null) return
-  button.disabled = true
-  $('say-note').textContent = `正在等助手调 ${toolNameOf(item.surfaceId)}…`
-  const { body } = await request(DEV + '/tool', {
-    method: 'POST',
-    body: { name: toolNameOf(item.surfaceId), args: item.args, sessionId: state.sessionId },
-  })
-  const result = body?.result
-  $('say-note').textContent =
-    result?.status === 'ok'
-      ? `工具已执行：${result.data?.surface ?? ''}（界面由 navigate 事件打开）`
-      : `调用失败：${result?.message ?? '未知错误'}`
-  button.disabled = false
-}
-
-void boot()
+boot().catch(error => { $('status').textContent = '无法连接'; stage.textContent = error.message })

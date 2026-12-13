@@ -11,8 +11,9 @@
     "forceConsistentCasingInFileNames": true,
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "types": ["react", "node"],
-    "rootDir": "src/client",
-    "outDir": "build/client",
+    "rootDir": "../..",
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
     "noEmitOnError": true
   },
   "include": ["src/client/**/*.ts", "src/client/**/*.tsx"]

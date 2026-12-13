@@ -1,12 +1,6 @@
 # 设计决策：页面功能以面插件的方式追加
 
-日期：2026-12-12。状态：**已实施**，有可执行证明（`test/plugin.test.mjs`、`test/workspace.e2e.test.mjs`、
-DSH 集成宿主真会话验证）。本文记录这次重构的决定、理由、取舍与边界；契约细节以
-[agentic-ui/README.md](../../README.md) 为准，本文不重复。
-
-> **同日目录整理**：`examples/` 更名为 `plugins/`（只留页面插件），宿主侧 `examples/workspace` 上移为
-> `workspace`；静态托管随之从「逐插件目录白名单」改为「一级目录白名单」（见边界 2）。
-> 下文路径按整理后书写，§8 验证记录里与旧路径、旧白名单相关的历史事实保留原样并加注。
+更新于 2026-12-13。四个内置插件均通过同一份清单装配。首次开发可直接阅读 [§6 最小示例](#6-加一个插件的步骤)。协议细节见 [README](../../README.md)，运行顺序见[顺序图](sequence.md)。§8 和 §9 保留早期设计记录。
 
 ## 1. 背景：一次加页面为什么改了很多源码
 
@@ -21,19 +15,17 @@ DSH 集成宿主真会话验证）。本文记录这次重构的决定、理由�
 
 ## 2. 决定
 
-1. **一个页面功能 = 一个面插件包**。插件契约（`src/plugin.mjs`）：
+1. **一个页面功能 = 一个面插件包**。插件契约（`src/plugin.ts`）：
    `{ id, surfaces, resolveTarget, readTools? }` —— 面归它认领，导航目标由它解析，只读工具由它贡献。
-   面、取数、DOM view 都放进插件自己的目录。
-2. **宿主只声明用哪些插件**。`composeSurfacePlugins({ namespace, identity, tasks, fingerprintOf, execute, plugins })`
-   把 N 个插件合成一份 `Surface[]` + 一个 `DomainAdapter`；`createAgenticHost({ plugins })` 收口组合根。
-   面 id 双认领、插件 id 重复、只读工具重名都在**装配期**抛 `badPlugin`，不等运行期。
+   面、取数、共享 React 组件 都放进插件自己的目录。
+2. **宿主选择入口并声明插件**。只读页面使用 `createAgenticUI({ namespace, identity, plugins, host })`。
+   工作流使用 `createAgenticHost`，由 `composeSurfacePlugins` 组合页面插件与领域提供的任务清单、指纹、草稿校验器和执行器。参见 [Tickets 组合示例](../../test/fixtures/tickets/plugin.ts)和[架构评审](architecture-review.md)。
+   两者共用 `collectPlugins` 分派页面和合并查询工具。插件、页面或工具重名在装配时失败。
 3. **落锤（`execute`）不进插件**。动作来自服务端的任务快照，带任务与办理对象、不带「哪个面」；
    按面分派既分不准，也会让同一任务的动作散落到多个包。落锤保持域级统一，插件只管「面 → 页面目标」与展示。
 4. **客户端只认 view 注册表**。壳持有「view 名 → 渲染函数」一张表，`render(container, event)` 返回命中的
    view 名或 null（未知 view 画兜底卡片）。壳里不再出现 `if (view === 'xxx')`。
-5. **壳合并为共享渲染层**。原 `ui/`、`ui-dsh/` 两个自建壳合并为 `workspace/`：一个进程、一份
-   DOM 渲染层（`render/` + 各插件的 `view.mjs`）、两个静态壳（`ui/index.html` 开发按钮版、`ui/live.html` 真会话版）。
-   DSH 集成宿主（`workspace/dsh/`）保留独立面板，但改按 `views.tsx` 注册表渲染。
+5. **新插件共享 React 入口**。开发页和 DSH 面板挂载同一个组件。四个内置插件都已迁移，宿主只负责布局、上下文和回执。
 
 ## 3. 取舍与备选
 
@@ -43,98 +35,135 @@ DSH 集成宿主真会话验证）。本文记录这次重构的决定、理由�
 | 只做宿主侧插件、客户端仍逐壳写分支 | 否决 | 加页面仍要改每个壳，等于没解决「改很多源码」 |
 | 落锤按面分给插件 | 否决 | 见决定 3；面不是动作的身份 |
 | 三个壳各自带一套页面渲染 | 否决 | 同一页画三遍，改一处要同步三处；合并为一份共享渲染层 |
-| 共享渲染层同时给 DOM 与 React 用 | 否决（暂时） | DSH client 的 tsc `rootDir` 限制无法 import `plugins/` 的 `.mjs` view；React 侧只能有一份薄实现（见边界 1） |
+| 共享 React 组件 | 已验证 | 静态页使用 React DOM，DSH 由平台加载 React 和 JSX runtime。两个构建共用组件和输出契约 |
 
-## 4. 边界（诚实清单）
+## 4. 当前边界
 
-1. **view 有两份**：DOM 一份（静态壳共用），React 一份薄实现（`dsh/src/client/views.tsx`）。
-   加页面在 DSH 集成面板里要加一条 `VIEWS` 记录 —— 这是当前唯一「加页面不只改两行」的地方；
-   要消除它须改 DSH client 构建的 rootDir 或提供运行时 view 装载，属框架级扩展，先讨论再动。
-2. **静态托管是一级目录 + 扩展名白名单**：`/examples` 前缀下只放行 `workspace` 与 `plugins` 两个一级目录
-   （宿主侧的壳与共享渲染层、页面插件整棵）与 `html/js/mjs/css` 四类文件，`node_modules`、点目录、
-   路径穿越一律拒绝；目录内的 `dsh/*.js` 与数据模块 `.mjs` 也能被读到（只读、无密钥、无副作用），
-   不做逐文件白名单。新插件目录落在 `plugins/` 下即自动可读，不需要再登记。
-3. **插件 id / 面 id / 只读工具名的唯一性在装配期检查**，组合之后再改登记数组属于误用
-   （`resolveTarget` 会以 `badPlugin` 拒绝）。
-4. **壳的入口位置是示例约定**：`/ui`、`/live-ui` 由 `run.mjs` 302 到静态壳；DSH 侧是 `/hello-ui`。
-   换宿主时按宿主路由习惯重挂，不是框架契约。
-5. **view 名是插件与壳之间的弱契约**：框架不校验 `target.view` 与已注册 view 的一致性，
-   少装插件时由兜底卡片显式暴露「这个面没有视图实现」。
+1. DSL 支持字符串、字符串数组、布尔值、安全整数、有限小数、枚举、显式空值和对象数组。用 `rows(day, 1, 7)` 约束数组长度和每一项的字段，同时推导组件里的行类型。原有 `SurfacePlugin` 和草稿清洗仍然可用。
+2. 客户端仅加载本仓库内受信任的组件。构建会执行插件声明并检查依赖图。数据源代码、令牌及环境变量必须放在服务端，组件和契约文件应当可以公开。构建检查不提供沙箱。
+3. `workspace/enabled.json` 控制安装范围，会话策略控制可用范围。视图 ID 跨插件唯一，同一插件的多个面可以共享一个视图及输出契约。
+4. 静态页在 React 提交后回执，切换视图会卸载上一个根节点。DSH 使用原生 React 树和错误边界。任一端缺失视图或校验失败都回报 `unavailable`。
+
+### 4.1 从 Hello 扩展到 Weather
+
+[Weather](../../plugins/weather/plugin.ts) 只声明一次输入、输出和取数逻辑。设置 `query: { name, description }` 后，框架从同一份声明生成配套的文字工具。此时输出契约必须包含必填字符串 `summary`。文字工具只返回摘要，视图工具返回派发状态、编号、面和摘要。完整数据随导航发往当前会话。客户端挂载失败时可以直接显示摘要。
+
+在 `defineView` 声明 `selection: { noun, max }` 后，组件通过 `selected` 读取当前面的待发引用，用 `saveSelection(items)` 整体替换。传空数组清除。组件自己管理日期切换等本地状态。宿主只处理明确提交的引用。服务端的 `selectionOf(sessionId)` 和 `selectionSectionOf(sessionId)` 分别提供结构化快照和提示词预览，均不消费引用。
+
+[浏览器入口](../../plugins/weather/client.tsx)的 `examples` 可以声明 `queryTool`。开发页优先使用该会话获准调用的视图工具，只获准查询时复用同一组示例参数。构建会检查示例中的工具是否与服务端声明一致。
+
+### 4.2 从行情和文件看字段选择
+
+| 需求 | 声明 | 运行时效果 |
+|---|---|---|
+| 目录过滤 | `strings(string().maxLength(16))` | 参数可省略，传入时逐项检查 |
+| 空目录 | `rows(entry, 0, 200)` | 空数组有效，超长列表须由服务端截断并说明总数 |
+| 文件名 | `string({ trim: false }).required()` | 保留文件名两端的空格 |
+| 条目类型 | `oneOf('dir', 'file').required()` | TypeScript 推导字面量联合，运行时拒绝其他值 |
+| 行情缺失 | `nullable(decimal())` | 字段必须存在，允许有限数字或明确的 `null`，零仍显示为零 |
+
+默认严格解析输入。为兼容旧行情工具的调用方，Quotes 使用 `inputMode: 'partial'` 先清理无效项、截断超长字符串，再校验结果。文件路径保持严格校验，业务侧还要确认最终解析到的目录仍在项目根内。完整组件可直接对照 [Quotes](../../plugins/quotes/client.tsx) 与 [Files](../../plugins/files/client.tsx)。
 
 ## 5. 落点
 
 | 文件 | 职责 |
 |---|---|
-| `src/plugin.mjs` | `defineSurfacePlugin` 校验、`composeSurfacePlugins` 组合器、`badPlugin` |
-| `src/host.mjs` | `createAgenticHost({ plugins })` 组合根收口，兼容旧 `{ registry, adapter }`；`setSelection` 与 `selection-context` 段（§9） |
-| `plugins/hello-world/{plugin.mjs,view.mjs}` | 问候插件：两个面（`hello.world`、`hello.person`）+ DOM view |
-| `plugins/quotes/{plugin.mjs,quotes.mjs,view.mjs}` | 行情插件：面 + 真实数据源（腾讯财经）+ DOM view |
-| `plugins/files/{plugin.mjs,view.mjs}` | 文件浏览插件：面 + 目录读取（root 内自守）+ DOM view；2026-12-12 按 §6 步骤追加的第一个验证页 |
-| `workspace/compose.mjs` | 组合根：域设置 + `plugins: [...]`（**加页面：加一行**） |
-| `workspace/views.mjs` | 浏览器侧 view 清单（**加页面：加一行**） |
-| `workspace/render/` | 共享渲染层：view 注册表、共享样式、格式化 |
+| `src/plugin.ts` | `defineSurfacePlugin` 校验、`composeSurfacePlugins` 组合器、`badPlugin` |
+| `src/runtime.ts` | `createAgenticUI` 和共享运行时，负责会话授权、工具分派、导航、选中与回执 |
+| `src/host.ts` | `createAgenticHost` 组装任务上下文和工作流路由，兼容 `{ registry, adapter }` |
+| [src/workflow](../../src/workflow) | 分别管理绑定、提案和确认，只有确认模块调用领域执行器 |
+| `src/schema.ts`、`src/dsl.ts`、`src/client.ts` | 字段契约、服务端 DSL 和浏览器渲染器 |
+| `plugins/hello-world/` | 两个面（`hello.world`、`hello.person`）和同一个 React 组件 |
+| `plugins/weather/` | 七天预报、文字摘要、数据源和共享 React 组件 |
+| `plugins/quotes/` | 行情查询、空值语义和自适应表格 |
+| `plugins/files/` | 目录约束、扩展名筛选和多选引用 |
+| `workspace/enabled.json` | 按 ID 启用插件，数组顺序决定装配顺序 |
+| `workspace/catalog.ts`、`workspace/compose.ts` | 加载插件工厂，注入时钟和数据源 |
+| `workspace/build.ts` | 核对视图归属、输出声明、客户端依赖，生成注册表和静态页包 |
+| `workspace/render/mount.ts`、`workspace/views.mjs` | 在静态页挂载 React，兼容旧 DOM 视图 |
 | `workspace/ui/` | 两个静态壳：`index.html`（dev 按钮）、`live.html`（真会话） |
-| `workspace/static.mjs` | `/examples` 静态托管（白名单见边界 2） |
-| `workspace/run.mjs` | 开发入口：组合插件 + 挂路由 + 302 壳入口 |
+| `workspace/static.ts` | `/examples` 静态托管（只发布静态壳和组件包） |
+| `workspace/run.ts` | 开发入口：组合插件 + 挂路由 + 302 壳入口 |
 | `workspace/dsh/` | DSH 集成宿主：host 面 `index.js` + React 面板（`views.tsx` 注册表）+ 选中回显（`selection-store.ts` 镜像、`selection-dock.tsx` Composer 引用条） |
-| `test/plugin.test.mjs` | 插件契约与组合器：校验、冲突、分派、宿主收口 |
-| `test/workspace.e2e.test.mjs` | 组合后三插件端到端：登记派生、导航、清洗、行情失败语义 |
-| `test/selection.test.mjs` | 界面选中回传（§9）：回显、覆盖、清空、一次性消费、声明校验、上限、清洗、段顺序、surfaceSpec |
+| `test/plugin.test.ts` | 插件契约与组合器：校验、冲突、分派、宿主收口 |
+| `test/workspace.e2e.test.ts` | 组合后的端到端测试：登记派生、导航、清洗、行情失败语义 |
+| `test/selection.test.ts` | 界面选中回传（§9）：回显、覆盖、清空、一次性消费、声明校验、上限、清洗、段顺序、surfaceSpec |
 
 ## 6. 加一个插件的步骤
 
-一个插件 = `plugins/<name>/` 一个目录，拥有「面 + `resolveTarget` + 数据源 + 可选 `readTools` + view」。
-落锤（`execute`）属于域、不进插件（决定 3）。按下面五步做，不改框架、不改 `run.mjs`、不改壳的分支。
+以 `sample` 为例。新增文件全部放在 `plugins/sample/`，然后在 `workspace/enabled.json` 中追加 `"sample"`。
 
-### 6.1 定面
+### 6.1 定义两端的数据契约
 
-在插件里声明 `Surface`：`id`（工具名 `greet_ui_<id>` 与 navigate 事件里的 `surface` 都从它派生）、
-`title`、`intent`（何时打开、参数怎么填、看到什么/看不到什么）、`kind`、`scope`、`params`、
-`draft`（本面无落锤就写 `null`）、`lands`（人能在这一面做什么，只读就写明只读）。
-形状由 `validateRegistry` 在装配期校验，不合规启动即失败。
+```ts
+// schema.ts
+import { object, string } from '../../src/schema.ts'
 
-人需要在面上「选中对象、带入对话」时加 `selection: { noun, max? }`：这里只声明可选什么、最多几个；
-选中是待发附件，随下一条 prompt 带入一次即消费，语义与边界见 §9.3。
+export const output = object({ message: string().required() })
+```
 
-### 6.2 写插件包
+### 6.2 声明意图、输入和解析函数
 
-- `plugin.mjs`：`create<Name>Plugin(options)` 工厂，内部 `defineSurfacePlugin({ id, surfaces, resolveTarget, readTools? })`。
-  `resolveTarget` 只认自己的面，把页面数据随导航目标交给壳；参数不合法、路径越界等在插件内抛 `AgenticError`
-  拒绝，不指望宿主兜底。插件 `id`、面 `id`、只读工具名都要跨插件唯一（装配期检查）。
-- 数据源拆成独立模块（如 `plugins/quotes/quotes.mjs`），便于测试注入桩。
-- `view.mjs`：`{ name, render }` 纯 DOM 渲染，`name` 与 `resolveTarget` 产出的 `view` 一致；不 import 框架，
-  也不 import 任何 Node 专有模块（它被浏览器按原样加载）。
+```ts
+// plugin.ts
+import { definePlugin, defineView, integer, string } from '../../src/index.ts'
+import { output } from './schema.ts'
 
-### 6.3 装配登记（各一行）
+export default definePlugin({
+  id: 'sample',
+  surfaces: {
+    show: defineView({
+      title: '重复问候',
+      intent: '用户希望重复问候某人',
+      input: {
+        name: string().required().maxLength(40).describe('对方的姓名'),
+        times: integer().min(1).max(3).default(1).describe('次数'),
+      },
+      output,
+      view: 'sample.card',
+      resolve: ({ name, times }) => ({ message: (`你好，${name}！`).repeat(times) }),
+    }),
+  },
+})
+```
 
-| 位置 | 加什么 | 何时需要 |
-|---|---|---|
-| `workspace/compose.mjs` | `plugins` 数组加 `create<Name>Plugin(...)` | 总是 |
-| `workspace/views.mjs` | `VIEWS` 加 view；可选 `DEMO_UTTERANCES` 加一条演示按钮 | 总是（dev 壳） |
-| `workspace/dsh/src/client/views.tsx` | `VIEWS` 加一条 React 薄渲染 | 要出现在 DSH 集成面板（见边界 1） |
+面名 `show` 自动展开为 `sample.show`，默认演示工具名为 `greet_ui_sample_show`。需要保留旧名称时可用带点的完整面 ID。解析函数既能同步返回，也可以使用 `async`。需要独立状态时，`plugin.ts` 可以默认导出创建插件的工厂函数。
 
-静态托管不用登记：`static.mjs` 按一级目录放行 `workspace` 与 `plugins`（见边界 2），插件目录落在 `plugins/` 下即自动可读。
+字段默认可选。`required()` 与 `default(...)` 互斥。没有传入 `times` 时解析函数收到数字 1。传入 0、非整数或未知字段时，框架会在调用解析函数前拒绝请求。原有草稿仍使用部分清洗规则。
 
-面的登记只有一处：工具与 navigate 都从面声明派生，不要在插件外再手写工具名或 `if (view === ...)` 分支。
+### 6.3 在两个宿主中显示同一组件
 
-### 6.4 测试
+```tsx
+// client.tsx
+import { defineRenderer } from '../../src/client.ts'
+import { output } from './schema.ts'
 
-- 插件单测：`test/<name>.plugin.test.mjs`（参照 `test/files.plugin.test.mjs` 结构）——构造 `resolveTarget`
-  输入（`sessionId`、`surface`、`params`、`binding`、`detail`），断言目标形状、参数与拒绝路径；
-  需要真实文件时用临时目录并在 `finally` 清理。
-- 端到端：新面若改变登记清单，同步更新 `test/workspace.e2e.test.mjs` 的「面清单」断言；
-  若引入新的交互类型（选中、草稿、落锤），补对应用例（选中参照 `test/selection.test.mjs`）。
+export default defineRenderer({
+  id: 'sample.card',
+  schema: output,
+  examples: [{ surfaceId: 'sample.show', say: '向小林问好', args: { name: '小林' } }],
+  component({ data }) {
+    return <strong>{data.message}</strong>
+  },
+})
+```
 
-### 6.5 验证与收尾
+`examples` 可选，开发页用它生成按钮。组件可读取 `data`、`surface` 和 `sessionId`。多个视图可以默认导出渲染器数组。每个插件仅提供一个 `client.tsx` 或 `client.ts` 入口，组件可拆分到 `client/`。客户端引入共享契约时直接引用 `schema.ts`，服务端入口和数据源不得进入组件依赖图。
 
-1. `node --test "test/*.test.mjs"` 全绿；
-2. `npm run typecheck`；
-3. DSH 面板有改动时 `cd workspace/dsh && npm run typecheck && npm run build`；
-4. dev 壳手动走一遍：`run.mjs` 起服务，按钮/对话触发新面，确认渲染与回执；
-5. 新交互类型在真会话里走一遍（DSH 3082），记录证据到 §8 式验证小节；
-6. 文档登记：本文 §5 落点表加行；`agentic-ui/README.md` §11 的步骤若有变化同步；补一节验证记录。
+### 6.4 验证
 
-以上全部通过才算「插件已接入」。契约装不下的部分，回到 §7 的纪律先讨论再扩展框架。
+从根目录运行 `npm run typecheck`、`npm test` 和 `npm run demo`。在开发页点击「向小林问好」。DSH 使用 `npm --prefix workspace/dsh run build` 重新生成客户端，重启测试宿主后验证工作台。
+生成的 `workspace/build/` 不入库，受版本控制的 `workspace/dsh/lib/client.js` 由构建脚本更新。
+
+[清单测试](../../test/catalog.test.ts) 在隔离目录内安装测试插件，并验证缺失入口、视图重名、错误契约和误引服务端模块时的报错。[类型测试](../../test/dsl.types.ts) 覆盖参数推导和组件属性。[运行时测试](../../test/dsl.test.ts) 验证无效输入不取数、无效输出不导航。
+
+### 6.5 从一次成功和两次失败理解边界
+
+1. 点「向小林问好」后，开发页调用 `greet_ui_sample_show({ name: '小林' })`。解析函数收到默认次数 1。框架校验 `message` 后向本会话派发导航，浏览器按 `sample.card` 找到组件，挂载成功才发送 `applied`。
+2. 把次数设成 4，表单会拦截。即使直接调工具，也会得到 `bad-draft`，不会调用解析函数。
+3. 如果数据源缺少 `message`，运行时返回 `domain-error`，不会派发导航。如果客户端入口缺失，构建会指出缺少 `sample.card`。
+
+用 `node --test test/catalog.test.ts test/dsl.test.ts` 单独验证构建和解析边界。用 `npm run typecheck` 检查类型错误样例。用 `npm test` 覆盖会话、回执、选中和工单回归。
 
 ## 7. 框架不足时的纪律
 
@@ -148,12 +177,14 @@ DSH 集成宿主真会话验证）。本文记录这次重构的决定、理由�
 
 ## 8. 验证记录：`files` 插件（2026-12-12）
 
-按 §6 清单追加了「文件浏览」页（`files.browse`：列目录、按扩展名过滤、root 内自守），用来检验插件式演化是否成立。
+以下记录反映早期 DOM 版本。当前版本只需插件目录和启用清单。
 
-**新增文件（3 个）**：`plugins/files/plugin.mjs`、`plugins/files/view.mjs`、`test/files.plugin.test.mjs`。
+按当时的清单追加了「文件浏览」页（`files.browse`：列目录、按扩展名过滤、root 内自守），用来检验插件式演化是否成立。
 
-**装配登记（各 1 行 + import）**：`compose.mjs` 的 `plugins`、`workspace/views.mjs` 的 `VIEWS`（另加一条演示按钮）、
-`static.mjs` 的 `ALLOWED`（当时按插件目录逐个放行；同日目录整理后改为放行 `workspace` 与 `plugins` 两个
+**新增文件（3 个）**：`plugins/files/plugin.ts`、`plugins/files/view.mjs`、`test/files.plugin.test.ts`。
+
+**装配登记（各 1 行 + import）**：`compose.ts` 的 `plugins`、`workspace/views.mjs` 的 `VIEWS`（另加一条演示按钮）、
+`static.ts` 的 `ALLOWED`（当时按插件目录逐个放行；同日目录整理后改为放行 `workspace` 与 `plugins` 两个
 一级目录，见边界 2 —— 新插件不再需要这一行）。
 
 **共享层小改（2 处，非框架）**：`render/format.mjs` 加 `sizeOf` / `stampOf`；`render/views.mjs` 的样式表加
@@ -161,7 +192,7 @@ DSH 集成宿主真会话验证）。本文记录这次重构的决定、理由�
 
 **已知边界兑现（1 处）**：DSH 集成面板按边界 1 在 `views.tsx` 加一条 `filesView`，并在 `format.ts` 同步两个格式化函数。
 
-**没改的**：框架 `src/` 全部、`run.mjs`、两个静态壳（`ui/*.html`、`ui/app.js`）、`dsh/index.js`、既有插件。
+**没改的**：框架 `src/` 全部、`run.ts`、两个静态壳（`ui/*.html`、`ui/app.js`）、`dsh/index.js`、既有插件。
 
 **验证**：`node --test` 113 全绿（新增 6 条插件测试；既有 e2e 仅一处「面清单」断言随登记增加而更新）；
 两处 `tsc` 与 DSH client 构建通过；dev 壳按钮 → 表格渲染；真会话「看看这个项目里有哪些文件」与
@@ -172,6 +203,8 @@ DSH 集成宿主真会话验证）。本文记录这次重构的决定、理由�
 
 按 §7 纪律走的第二次框架扩展：让 files 页面支持「勾选文件 → 添加到对话 → 成为会话下一轮的上下文」。
 用户原始要求是「让 files 插件页支持选中文件，反过来成为会话的上下文」，并明确要求按架构级能力对待。
+
+当前 v3 实现将选中项保留到下一轮提示词组装。切回会话时可以取回宿主内存中的未消费引用，进程重启后不会恢复。下文为 v2 历史记录。
 
 ### 9.1 缺口：插件契约装不下「界面 → 会话」的输入通道
 
@@ -186,9 +219,9 @@ DSH 集成宿主真会话验证）。本文记录这次重构的决定、理由�
 
 | 落点 | 变化 |
 |---|---|
-| `src/protocol.mjs` | `PROTOCOL_VERSION = 2`；`ROUTE_PATHS.selection`；`EVENTS.selection = 'selection-changed'`；`CODES.noSelection` / `badSelection` |
-| `src/registry.mjs` | `Surface.selection?: { noun, max? }` 装配期校验（`max` 1-50）；`SELECTION_MAX = 50` 硬顶、`DEFAULT_SELECTION_MAX = 20` |
-| `src/host.mjs` | `setSelection`（校验 / 清洗 / 整体覆盖 / 推事件）、`selectionSectionOf`（只读快照）、`consumeSelectionSection`（`selection-context` 段，order 9200，**组装即消费**并广播 `removed`）、`navigate` 事件带 `surfaceSpec` |
+| `src/protocol.ts` | `PROTOCOL_VERSION = 2`；`ROUTE_PATHS.selection`；`EVENTS.selection = 'selection-changed'`；`CODES.noSelection` / `badSelection` |
+| `src/registry.ts` | `Surface.selection?: { noun, max? }` 装配期校验（`max` 1-50）；`SELECTION_MAX = 50` 硬顶、`DEFAULT_SELECTION_MAX = 20` |
+| `src/host.ts` | `setSelection`（校验 / 清洗 / 整体覆盖 / 推事件）、`selectionSectionOf`（只读快照）、`consumeSelectionSection`（`selection-context` 段，order 9200，**组装即消费**并广播 `removed`）、`navigate` 事件带 `surfaceSpec` |
 | 示例壳（两层） | view 的 `render(event, ctx)` 收 `{ surfaceSpec, selected, saveSelection }`；DOM 与 React 各一份薄实现 |
 | DSH 壳（客户端） | 新增 `selection-store.ts`（壳级镜像，`useSyncExternalStore`）与 `selection-dock.tsx`（Composer 上方「已加入对话」引用条，注册 `conversation.input.dock`）；`views.tsx` 只留行标记 |
 
@@ -212,13 +245,13 @@ DSH 集成宿主真会话验证）。本文记录这次重构的决定、理由�
   它们不声明 `selection`，`navigate` 事件多出的 `surfaceSpec` 字段它们不读。
 - DSH 适配器 `dsh/index.js` 零改动：它把框架 handler 的原始 `req`/`res` 直通，新路由与事件自动透传 ——
   这是「壳只实现宿主端口」的又一次兑现。
-- 两个静态壳的骨架没动：`ui/app.js` 只加 selection 状态镜像与 SSE 分支；`run.mjs` 只加 `GET /dev/context`
+- 两个静态壳的骨架没动：`ui/app.js` 只加 selection 状态镜像与 SSE 分支；`run.ts` 只加 `GET /dev/context`
   （开发观察端点，把 prompt 段按 order 拼出来，正式宿主不提供；选中段用只读快照，观察不消费待发选中）。
 
 ### 9.5 验证记录
 
-- `node --test` 126 全绿：新增 `test/selection.test.mjs` 11 条（回显/覆盖/清空/未声明/超限/未知面/形状/405/清洗/段顺序/surfaceSpec），
-  `protocol.test.mjs` 升 v2，`registry.test.mjs` 加声明校验，`files.plugin.test.mjs` 加 `rootPath` 与 `selection` 断言。
+- `node --test` 126 全绿：新增 `test/selection.test.ts` 11 条（回显/覆盖/清空/未声明/超限/未知面/形状/405/清洗/段顺序/surfaceSpec），
+  `protocol.test.ts` 升 v2，`registry.test.ts` 加声明校验，`files.plugin.test.ts` 加 `rootPath` 与 `selection` 断言。
 - dev 壳（浏览器）：勾选 2 个文件 → 按钮「添加到对话（2）」→ 提交后 chips、行标记、SSE 事件、`/dev/context`
   选中段（绝对路径 + 相对路径）全部正确；移除一项、清空均正确。
 - DSH 真会话（关键证据）：模型思考原文引用段末措辞「这些只是界面上的指向，不构成已核实的事实」并主动用工具核实，

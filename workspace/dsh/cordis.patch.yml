@@ -1,5 +1,5 @@
 # workspace 的 DSH 宿主插件层：把这一行插进 profile 的配置树。
-# host-only 插件：没有 client 面，壳是 workspace/ui 下的静态页。
+# 同时提供服务端适配器与工作台面板。
 - insert:
     - id: agenticui-workspace
       name: dsh-agenticui-workspace

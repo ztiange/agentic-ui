@@ -1,126 +1,1292 @@
-// 由 scripts/build-client.mjs 生成，勿手改；源码在 src/client/。
+// 由 scripts/build-client.mjs 生成，勿手改。
 window.__ModuleLoader__.load({
-	id: "dsh-agenticui-workspace",
-	factory: (require) => {
-		var __modules = {
-		"format": function (module, exports, require) {
+  id: "dsh-agenticui-workspace",
+  factory: (require) => {
+    const module = { exports: {} }
 "use strict";
-/**
- * React 集成壳的格式化小工具：与 `workspace/render/format.mjs` 同一套规则，
- * 但这里必须返回 React 能渲染的值（字符串），所以不能直接复用 DOM 侧模块。
- *
- * 规则只有一条是业务性的：数字可能是 null（停牌、接口没给），显示成「—」，不编一个值。
- */
-Object.defineProperty(exports, "__esModule", { value: true });
-exports.numberOrNull = numberOrNull;
-exports.fixed = fixed;
-exports.signed = signed;
-exports.trendOf = trendOf;
-exports.clockOf = clockOf;
-exports.short = short;
-exports.readTextList = readTextList;
-exports.sizeOf = sizeOf;
-exports.stampOf = stampOf;
-exports.messageOf = messageOf;
-/** 事件里的数字一律收成有限数字或 null；界面上 null 显示「—」。 */
-function numberOrNull(value) {
-    return typeof value === 'number' && Number.isFinite(value) ? value : null;
-}
-function fixed(value) {
-    return value === null ? '—' : value.toFixed(2);
-}
-function signed(value, suffix = '') {
-    if (value === null)
-        return '—';
-    return `${value > 0 ? '+' : ''}${value.toFixed(2)}${suffix}`;
-}
-/** A 股习惯：红涨绿跌。返回的是样式类名。 */
-function trendOf(change) {
-    if (change === null || change === 0)
-        return 'hw-flat';
-    return change > 0 ? 'hw-up' : 'hw-down';
-}
-function clockOf(iso) {
-    const date = new Date(iso);
-    return Number.isNaN(date.getTime()) ? '—' : date.toLocaleTimeString('zh-CN', { hour12: false });
-}
-/** 会话 id 太长：只显示尾段，便于在日志里对上。 */
+var __defProp = Object.defineProperty;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __export = (target, all) => {
+  for (var name2 in all)
+    __defProp(target, name2, { get: all[name2], enumerable: true });
+};
+var __copyProps = (to, from, except, desc) => {
+  if (from && typeof from === "object" || typeof from === "function") {
+    for (let key of __getOwnPropNames(from))
+      if (!__hasOwnProp.call(to, key) && key !== except)
+        __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+  }
+  return to;
+};
+var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+
+// src/client/index.tsx
+var index_exports = {};
+__export(index_exports, {
+  apply: () => apply,
+  inject: () => inject,
+  name: () => name
+});
+module.exports = __toCommonJS(index_exports);
+var import_react7 = require("react");
+
+// src/client/format.ts
 function short(id) {
-    return id.length <= 10 ? id : `…${id.slice(-8)}`;
-}
-function readTextList(raw) {
-    if (!Array.isArray(raw))
-        return [];
-    return raw.filter((item) => typeof item === 'string' && item !== '');
-}
-/** 字节数 → 人类可读大小；与 DOM 侧 `sizeOf` 同一口径。 */
-function sizeOf(value) {
-    if (typeof value !== 'number' || !Number.isFinite(value))
-        return '—';
-    if (value >= 1024 * 1024)
-        return `${(value / (1024 * 1024)).toFixed(1)} MB`;
-    if (value >= 1024)
-        return `${(value / 1024).toFixed(1)} KB`;
-    return `${value} B`;
-}
-/** ISO 时点 → 本地月-日 时:分；与 DOM 侧 `stampOf` 同一口径。 */
-function stampOf(iso) {
-    const date = new Date(String(iso ?? ''));
-    if (Number.isNaN(date.getTime()))
-        return '—';
-    return date.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
+  return id.length <= 10 ? id : `…${id.slice(-8)}`;
 }
 function messageOf(error) {
-    return error instanceof Error ? error.message : String(error);
+  return error instanceof Error ? error.message : String(error);
 }
-		},
-		"index": function (module, exports, require) {
-"use strict";
-Object.defineProperty(exports, "__esModule", { value: true });
-exports.inject = exports.name = void 0;
-exports.apply = apply;
-const jsx_runtime_1 = require("react/jsx-runtime");
-/**
- * workspace 的 client 半面：接管 DSH 主面板，**左边 workspace，右边原生会话**。
- *
- * 与 `workspace/ui/`（独立壳）的分工：
- * - 独立壳证明「会话能打开界面」；这里再往前走一步，把 workspace 与会话放进同一页。
- * - 两边读的是同一个 `/agentic` 通道；差别只在宿主给的布局能力。
- *
- * 页面不写在这个文件里：navigate 事件的 `view` 名交给 `views.tsx` 的注册表，
- * 面板只负责「握手 → 订阅 → 查表渲染 → 回执」。加一个页面时面板不改。
- *
- * 布局来自 `ctx.layout` 与 `main` 插槽：注册一个自有 main 面板并选中它，
- * 面板内部左栏自绘 workspace，右栏把 DSH 原生会话（SessionProvider + conversation.content）
- * 嵌进来 —— 与 rmb-edl 仓库 `app/agent/dsh` 的工作台同形，只是这里是示例。
- *
- * 演示会话：DSH 不向外暴露「当前选中会话」，所以这里自己确保一条——
- * `sessionStorage` 记住 id，刷新复用；打不开就新建一条，不让右栏空着。
- *
- * 本文件只依赖平台模块表里的 react；所有 `@deepseek-ai/*` 都是 `import type`，
- * 编译期擦除，运行时不需要它们出现在模块表里。
- */
-const react_1 = require("react");
-const format_1 = require("./format");
-const views_1 = require("./views");
-const selection_dock_1 = require("./selection-dock");
-const selection_store_1 = require("./selection-store");
-const session_1 = require("./session");
-exports.name = 'agenticui-workspace';
-exports.inject = ['slots', 'layout', 'sessions'];
-/** 自有主面板的身份；`ctx.layout.selectPanel` 用它把中央区换成这个面板。 */
-const PANEL_ID = 'agenticui-workspace';
-const API = '/agentic';
-/** 演示会话 id 的暂存键：刷新复用，不让每次打开都新建一条。 */
-const SESSION_KEY = 'agenticui-workspace.session';
-const CSS_TAG = 'dsh-agenticui-workspace';
-/** apply 期间挂上的实例，供面板取用（单页单实例）。 */
-let clientCtx = null;
-/** 壳的布局样式。页面自己的样式在 `views.tsx` 的 VIEW_STYLES 里，两边各管各的。 */
-const SHELL_STYLES = `
+
+// ../../src/client.ts
+var import_react = require("react");
+
+// ../../src/protocol.ts
+var ROUTE_PATHS = Object.freeze({
+  status: "status",
+  surfaces: "surfaces",
+  tasks: "tasks",
+  select: "select",
+  bind: "bind",
+  bindings: "bindings",
+  events: "events",
+  navigateAck: "navigate/ack",
+  proposalsSettle: "proposals/settle",
+  confirm: "confirm",
+  selection: "selection"
+});
+var EVENTS = Object.freeze({
+  /** 会话 → UI：按登记打开一面；带 commandId，UI 应用后回报 navigate/ack。 */
+  navigate: "navigate",
+  /** 会话 → UI：把草稿推给界面本地状态；零业务写，采用与否由人点。 */
+  proposal: "proposal",
+  /** UI → 会话：提案被采用或忽略（只记账，不写业务）。 */
+  proposalSettled: "proposal-settled",
+  /** 事实被改写：UI 据此刷新清单与详情，而不是看模型说了什么。 */
+  taskChanged: "task-changed",
+  /** UI → 会话：人在界面上「添加到对话」的选中项变了；随下一条 prompt 带入一次即消费，零业务写。 */
+  selection: "selection-changed"
+});
+var IMPLEMENTED_EVENT_KINDS = Object.freeze(Object.values(EVENTS));
+var NAVIGATION_STATUS = Object.freeze(["applied", "inactive", "unavailable", "conflict"]);
+var RESERVED = Object.freeze({
+  /** 业务写入结果以持久记录投影回发起会话。 */
+  receipt: "receipt",
+  /** 表单实例标识与草稿版本；UI 回报实际版本，冲突即 conflict。 */
+  formInstance: "formInstance",
+  /** 落锤请求的幂等键：崩溃窗口与重放的恢复依据。 */
+  idempotencyKey: "idempotencyKey"
+});
+var AgenticError = class extends Error {
+  /** HTTP 状态码 */
+  status;
+  /** 稳定错误码（见 CODES） */
+  code;
+  /** 附加上下文（绝不放凭据） */
+  data;
+  constructor(status, code, message, data) {
+    super(message);
+    this.name = "AgenticError";
+    this.status = status;
+    this.code = code;
+    this.data = data ?? null;
+  }
+};
+var CODES = Object.freeze({
+  sessionForbidden: "session-forbidden",
+  navigationConflict: "navigation-conflict",
+  /** 协议版本不匹配 */
+  protocolMismatch: "protocol-mismatch",
+  /** 登记里没有这个面 */
+  unknownSurface: "unknown-surface",
+  /** 这个面不适用于当前对象类型或任务类型 */
+  surfaceNotApplicable: "surface-not-applicable",
+  /** 这个面不收草稿，只能打开 */
+  noDraft: "no-draft",
+  /** 这个面没有声明可选中对象，不能「添加到对话」 */
+  noSelection: "no-selection",
+  /** 选中项形状不合法或超过面声明的上限 */
+  badSelection: "bad-selection",
+  /** 草稿形状不合法 */
+  badDraft: "bad-draft",
+  /** 草稿清洗后为空 */
+  emptyProposal: "empty-proposal",
+  /** 整单材料缺必填或格式不合法 */
+  badMaterial: "bad-material",
+  /** 这条会话没有绑定任务 */
+  sessionNotBound: "session-not-bound",
+  /** 请求的任务不是这条会话绑定的任务 */
+  taskNotBound: "task-not-bound",
+  /** 服务端此刻没有给这个动作 */
+  actionNotOffered: "action-not-offered",
+  /** 任务此刻办不了 */
+  taskBlocked: "task-blocked",
+  /** 任务没有可办理的对象 */
+  noTarget: "no-target",
+  /** 确认句柄无效、过期、已被使用或与本次动作对不上 */
+  confirmationInvalid: "confirmation-invalid",
+  /** 没有启用确认凭据仓 */
+  confirmationUnavailable: "confirmation-unavailable",
+  /** 缺会话身份 */
+  noSession: "no-session",
+  /** 缺导航 commandId */
+  badCommandId: "bad-command-id",
+  /** 请求体或参数不合法 */
+  badRequest: "bad-request",
+  /** 未知路径 */
+  unknownRoute: "unknown-route",
+  /** 资源不存在或不属于本人（由后端裁决） */
+  notFound: "not-found",
+  /** 方法不允许 */
+  methodNotAllowed: "method-not-allowed",
+  /** 宿主存储不可用 */
+  storageUnavailable: "storage-unavailable",
+  /** host 尚未就绪 */
+  notReady: "not-ready",
+  /** 工作区未配置 */
+  workspaceNotConfigured: "workspace-not-configured",
+  /** 领域后端拒绝了这次请求 */
+  domainRejected: "domain-rejected",
+  /** 领域后端不可达或返回了看不懂的东西 */
+  domainError: "domain-error",
+  /** 面插件或插件组合的形状不合法（装配期） */
+  badPlugin: "bad-plugin"
+});
+
+// ../../src/draft.ts
+function cleanDraft(fields2, raw, mode, options = {}) {
+  const source = raw !== null && typeof raw === "object" && !Array.isArray(raw) ? raw : null;
+  if (source === null && mode === "whole") {
+    throw new AgenticError(400, CODES.badDraft, "材料必须是一个对象");
+  }
+  const clean = {};
+  const invalidRequired = [];
+  for (const field2 of fields2) {
+    const result = cleanValue(field2, source === null ? void 0 : source[field2.name], mode);
+    if (result.present) {
+      clean[field2.name] = result.value;
+      continue;
+    }
+    if (result.reason === "invalid" && mode === "whole") {
+      throw new AgenticError(400, CODES.badMaterial, `${field2.name} ${result.detail}`);
+    }
+    if (field2.required === true && mode === "whole") {
+      throw new AgenticError(400, CODES.badMaterial, `${field2.name} 必填`);
+    }
+  }
+  if (mode === "partial") {
+    for (const name2 of options.required ?? []) {
+      if (Object.prototype.hasOwnProperty.call(clean, name2)) continue;
+      const field2 = fields2.find((item) => item.name === name2);
+      const declared = field2 !== void 0;
+      const invalid2 = declared && source !== null && source[name2] !== void 0 && source[name2] !== null;
+      invalidRequired.push(invalid2 ? `${name2} 不合法` : `${name2} 没给`);
+    }
+    if (invalidRequired.length > 0) {
+      throw new AgenticError(400, CODES.badDraft, `草稿缺必填字段：${invalidRequired.join("、")}`);
+    }
+  }
+  return clean;
+}
+function cleanValue(field2, value, mode) {
+  if (value === null && field2.nullable) return { present: true, value: null };
+  if (value === void 0 || value === null) return { present: false, reason: "absent" };
+  switch (field2.type) {
+    case "string": {
+      if (typeof value !== "string") return invalid("必须是字符串");
+      const text = field2.trim === false ? value : value.trim();
+      if (text === "") return { present: false, reason: "absent" };
+      if (field2.enum !== void 0 && !field2.enum.includes(text)) {
+        return invalid(`只能是 ${field2.enum.join(" / ")}`);
+      }
+      if (field2.pattern !== void 0 && !new RegExp(field2.pattern).test(text)) {
+        return invalid(`不满足格式 ${field2.pattern}`);
+      }
+      if (field2.maxLength !== void 0 && text.length > field2.maxLength) {
+        if (mode === "whole") return invalid(`超过 ${field2.maxLength} 个字符`);
+        return { present: true, value: text.slice(0, field2.maxLength) };
+      }
+      return { present: true, value: text };
+    }
+    case "number":
+    case "integer": {
+      if (typeof value !== "number" || !Number.isFinite(value)) return invalid(field2.type === "number" ? "必须是有限数字" : "必须是整数");
+      if (field2.type === "integer" && !Number.isSafeInteger(value)) return invalid("必须是整数");
+      if (field2.minimum !== void 0 && value < field2.minimum) return invalid(`不能小于 ${field2.minimum}`);
+      if (field2.maximum !== void 0 && value > field2.maximum) return invalid(`不能大于 ${field2.maximum}`);
+      if (field2.enum !== void 0 && !field2.enum.includes(value)) {
+        return invalid(`只能是 ${field2.enum.join(" / ")}`);
+      }
+      return { present: true, value };
+    }
+    case "boolean": {
+      if (typeof value !== "boolean") return invalid("必须是布尔值");
+      return { present: true, value };
+    }
+    case "array": {
+      if (!Array.isArray(value)) return invalid("必须是数组");
+      if (field2.items === void 0) return invalid("登记缺少 items");
+      const items = [];
+      for (const [index, entry2] of value.entries()) {
+        const result = cleanValue(field2.items, entry2, mode);
+        if (result.present) {
+          items.push(result.value);
+          continue;
+        }
+        if (result.reason === "invalid" && mode === "whole") {
+          return invalid(`第 ${index + 1} 项${result.detail}`);
+        }
+      }
+      return { present: true, value: items };
+    }
+    case "object": {
+      if (typeof value !== "object" || Array.isArray(value)) return invalid("必须是对象");
+      if (field2.fields === void 0) return invalid("登记缺少 fields");
+      if (mode === "whole") {
+        return { present: true, value: cleanDraft(field2.fields, value, "whole") };
+      }
+      const nested = cleanDraft(field2.fields, value, "partial");
+      return Object.keys(nested).length === 0 ? { present: false, reason: "absent" } : { present: true, value: nested };
+    }
+    default:
+      return invalid("登记的字段类型未知");
+  }
+}
+function invalid(detail) {
+  return { present: false, reason: "invalid", detail };
+}
+
+// ../../src/registry.ts
+var FIELD_TYPES = ["string", "integer", "number", "boolean", "array", "object"];
+var FIELD_NAME_RE = /^[A-Za-z][A-Za-z0-9_]*$/;
+function validateFieldList(fields2, where) {
+  if (!Array.isArray(fields2)) {
+    throw new AgenticError(500, "bad-registry", `${where} 必须是数组`);
+  }
+  const names = /* @__PURE__ */ new Set();
+  for (const field2 of fields2) {
+    validateFieldSpec(field2, where);
+    const name2 = field2.name;
+    if (names.has(name2)) throw new AgenticError(500, "bad-registry", `${where} 里的字段名重复：${name2}`);
+    names.add(name2);
+  }
+  return fields2;
+}
+function validateFieldSpec(field2, where) {
+  if (field2 === null || typeof field2 !== "object" || Array.isArray(field2)) {
+    throw new AgenticError(500, "bad-registry", `${where} 里的字段必须是对象`);
+  }
+  const spec = field2;
+  const name2 = typeof spec.name === "string" ? spec.name : "";
+  if (!FIELD_NAME_RE.test(name2)) {
+    throw new AgenticError(500, "bad-registry", `${where} 里的字段名不合法：${String(spec.name)}`);
+  }
+  const at = `${where} 的字段 ${name2}`;
+  if (typeof spec.description !== "string" || spec.description.trim() === "") {
+    throw new AgenticError(500, "bad-registry", `${at} 必须有 description`);
+  }
+  if (!FIELD_TYPES.includes(spec.type)) {
+    throw new AgenticError(500, "bad-registry", `${at} 的 type 必须是 ${FIELD_TYPES.join(" / ")}`);
+  }
+  if (spec.nullable !== void 0 && typeof spec.nullable !== "boolean") {
+    throw new AgenticError(500, "bad-registry", `${at} 的 nullable 必须是布尔值`);
+  }
+  if (spec.trim !== void 0 && (spec.type !== "string" || typeof spec.trim !== "boolean")) {
+    throw new AgenticError(500, "bad-registry", `${at} 的 trim 只适用于字符串且必须是布尔值`);
+  }
+  if (spec.enum !== void 0) {
+    if (!Array.isArray(spec.enum) || spec.enum.length === 0) {
+      throw new AgenticError(500, "bad-registry", `${at} 的 enum 必须是非空数组`);
+    }
+    if (spec.enum.some((entry2) => typeof entry2 !== "string" && typeof entry2 !== "number")) {
+      throw new AgenticError(500, "bad-registry", `${at} 的 enum 只能是字符串或数字`);
+    }
+  }
+  const { minimum, maximum } = spec;
+  if (minimum !== void 0 || maximum !== void 0) {
+    const valid = spec.type === "number" ? Number.isFinite : Number.isSafeInteger;
+    if (spec.type !== "integer" && spec.type !== "number" || [minimum, maximum].some((n) => n !== void 0 && !valid(n)) || typeof minimum === "number" && typeof maximum === "number" && minimum > maximum) {
+      throw new AgenticError(500, "bad-registry", `${at} 的整数范围不合法`);
+    }
+  }
+  if (spec.maxLength !== void 0) {
+    const maxLength = spec.maxLength;
+    if (spec.type !== "string" || typeof maxLength !== "number" || !Number.isSafeInteger(maxLength) || maxLength <= 0) {
+      throw new AgenticError(500, "bad-registry", `${at} 的 maxLength 只适用于 string，且必须是正整数`);
+    }
+  }
+  if (spec.pattern !== void 0) {
+    const pattern = spec.pattern;
+    if (spec.type !== "string" || typeof pattern !== "string") {
+      throw new AgenticError(500, "bad-registry", `${at} 的 pattern 只适用于 string`);
+    }
+    try {
+      new RegExp(pattern);
+    } catch {
+      throw new AgenticError(500, "bad-registry", `${at} 的 pattern 不是合法正则：${pattern}`);
+    }
+  }
+  if (spec.minItems !== void 0 || spec.maxItems !== void 0) {
+    const { minItems: min, maxItems: max } = spec;
+    if (spec.type !== "array" || typeof min !== "number" || typeof max !== "number" || !Number.isSafeInteger(min) || !Number.isSafeInteger(max) || min < 0 || max < min) {
+      throw new AgenticError(500, "bad-registry", `${at} 的数组长度范围不合法`);
+    }
+  }
+  if (spec.type === "array") {
+    if (spec.items === void 0) throw new AgenticError(500, "bad-registry", `${at} 是 array，必须声明 items`);
+    validateFieldSpec(spec.items, `${at} 的 items`);
+  } else if (spec.items !== void 0) {
+    throw new AgenticError(500, "bad-registry", `${at} 不是 array，不该有 items`);
+  }
+  if (spec.type === "object") {
+    if (!Array.isArray(spec.fields) || spec.fields.length === 0) {
+      throw new AgenticError(500, "bad-registry", `${at} 是 object，必须声明非空 fields`);
+    }
+    validateFieldList(spec.fields, `${at} 的 fields`);
+  } else if (spec.fields !== void 0) {
+    throw new AgenticError(500, "bad-registry", `${at} 不是 object，不该有 fields`);
+  }
+}
+
+// ../../src/schema.ts
+function field(spec, presence) {
+  function update(change) {
+    return field({ ...spec, ...change }, presence);
+  }
+  return {
+    spec,
+    presence,
+    describe: (description) => update({ description }),
+    required() {
+      if (presence === "default") throw new TypeError("带默认值的字段不能标记为必填");
+      return field({ ...spec, required: true }, "required");
+    },
+    default(value) {
+      if (presence === "required") throw new TypeError("必填字段不能设置默认值");
+      return field({ ...spec, default: value }, "default");
+    },
+    min: (minimum) => update({ minimum }),
+    max: (maximum) => update({ maximum }),
+    maxLength: (maxLength) => update({ maxLength })
+  };
+}
+var string = (options = {}) => field({ type: "string", description: "", ...options }, "optional");
+var decimal = () => field({ type: "number", description: "" }, "optional");
+var oneOf = (...values) => field({ type: "string", description: "", enum: values }, "optional");
+var integer = () => field({ type: "integer", description: "" }, "optional");
+var boolean = () => field({ type: "boolean", description: "" }, "optional");
+function nullable(item) {
+  return { nullable: item, presence: "required", spec: { ...item.spec, required: true, nullable: true } };
+}
+function strings(item = string()) {
+  function list(presence, description) {
+    return {
+      presence,
+      spec: {
+        type: "array",
+        description,
+        required: presence === "required",
+        items: { ...item.spec, name: "item", description: item.spec.description || "字符串" }
+      },
+      describe: (text) => list(presence, text),
+      required: () => list("required", description)
+    };
+  }
+  return list("optional", "");
+}
+function rows(item, minItems = 1, maxItems = 100) {
+  return {
+    item,
+    presence: "required",
+    spec: {
+      type: "array",
+      required: true,
+      description: "",
+      minItems,
+      maxItems,
+      items: { type: "object", name: "item", description: "条目", fields: item.fields }
+    }
+  };
+}
+function parseField(spec, raw) {
+  const result = cleanValue(spec, raw, "whole");
+  if (!result.present) throw new TypeError(`${spec.name} ${result.reason === "invalid" ? result.detail : "不能为空"}`);
+  return result.value;
+}
+function object(shape) {
+  const fields2 = Object.entries(shape).map(([name2, { spec }]) => ({
+    ...spec,
+    name: name2,
+    description: spec.description || name2
+  }));
+  validateFieldList(fields2, "数据契约");
+  for (const spec of fields2) {
+    if (spec.default !== void 0) spec.default = parseField(spec, spec.default);
+  }
+  const keys = new Set(fields2.map((f) => f.name));
+  return {
+    fields: fields2,
+    parse(raw) {
+      if (raw === null || typeof raw !== "object" || Array.isArray(raw)) throw new TypeError("需要对象");
+      for (const key of Object.keys(raw)) {
+        if (!keys.has(key)) throw new TypeError(`未声明的字段 ${key}`);
+      }
+      const source = raw;
+      const result = {};
+      for (const spec of fields2) {
+        const field2 = shape[spec.name];
+        const value = source[spec.name];
+        if ("item" in field2) {
+          if (!Object.hasOwn(source, spec.name) || !Array.isArray(value) || value.length < spec.minItems || value.length > spec.maxItems) {
+            throw new TypeError(`${spec.name} 需要 ${spec.minItems} 到 ${spec.maxItems} 条数据`);
+          }
+          result[spec.name] = Array.from(value, (entry2) => field2.item.parse(entry2));
+        } else if (Object.hasOwn(source, spec.name)) {
+          if (spec.type === "array" && spec.items) {
+            if (!Array.isArray(value)) throw new TypeError(`${spec.name} 必须是数组`);
+            result[spec.name] = Array.from(value, (entry2) => parseField(spec.items, entry2));
+          } else result[spec.name] = parseField(spec, value);
+        } else if (spec.default !== void 0) result[spec.name] = spec.default;
+        else if (spec.required) {
+          const hint = spec.description === spec.name ? "" : `（${spec.description}）`;
+          throw new TypeError(`缺少必填字段 ${spec.name}${hint}`);
+        }
+      }
+      return result;
+    }
+  };
+}
+
+// ../../src/client.ts
+function defineRenderer(options) {
+  if (!options.id.trim() || !options.component) throw new TypeError("视图需要 ID 和组件");
+  return {
+    id: options.id,
+    examples: options.examples ?? [],
+    schema: options.schema,
+    render({ target, surface, sessionId }, context) {
+      const data = options.schema.parse(target.params);
+      return (0, import_react.createElement)(options.component, { data, surface, sessionId, surfaceSpec: context?.surfaceSpec, selected: context?.selected, saveSelection: context?.saveSelection });
+    }
+  };
+}
+
+// ../../plugins/hello-world/schema.ts
+var greeting = object({
+  message: string().required(),
+  name: string().maxLength(40),
+  opens: integer().min(1).required(),
+  at: string().required()
+});
+
+// ../../plugins/hello-world/client.tsx
+var import_jsx_runtime = require("react/jsx-runtime");
+var client_default = defineRenderer({
+  id: "hello",
+  schema: greeting,
+  examples: [
+    { surfaceId: "hello.world", say: "打开 Hello World", args: {} },
+    { surfaceId: "hello.person", say: "跟张三打个招呼", args: { name: "张三" } }
+  ],
+  component({ data, surface, sessionId }) {
+    return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "agentic-greeting", style: {
+      display: "grid",
+      gap: 6,
+      padding: "18px 16px",
+      border: "1px solid #bfe3d2",
+      borderRadius: 10,
+      color: "#163d34",
+      background: "#fafdfb",
+      overflowWrap: "anywhere"
+    }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("strong", { style: { fontSize: 22, lineHeight: 1.3 }, children: data.message }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { style: { fontSize: 11, color: "#596872" }, children: [
+        surface,
+        " · 会话 ",
+        sessionId.slice(0, 8),
+        " · 第 ",
+        data.opens,
+        " 次打开 · ",
+        new Date(data.at).toLocaleTimeString("zh-CN")
+      ] })
+    ] });
+  }
+});
+
+// ../../plugins/weather/schema.ts
+var day = object({
+  date: string().required(),
+  condition: string().required(),
+  icon: string().required(),
+  high: integer().min(-100).max(70).required(),
+  low: integer().min(-100).max(70).required(),
+  rain: integer().min(0).max(100).required(),
+  wind: integer().min(0).max(500).required()
+});
+var fields = {
+  city: string().required(),
+  source: string().required(),
+  updatedAt: string().required(),
+  timezone: string().required(),
+  days: rows(day, 1, 7)
+};
+var snapshot = object(fields);
+var forecast = object({ ...fields, summary: string().required() });
+function describeDay(item) {
+  return `${item.date} ${item.condition} ${item.low} 至 ${item.high}°C，降水概率 ${item.rain}%`;
+}
+
+// ../../plugins/weather/WeatherCard.tsx
+var import_react2 = require("react");
+
+// ../../plugins/weather/style.client.ts
+var css = `
+.wf { flex:none; container-type:inline-size; background:white; color:#203454; border:1px solid #d9e3ef; border-radius:18px; overflow:hidden; font:14px/1.4 system-ui,sans-serif; font-variant-numeric:tabular-nums; text-align:left; box-shadow:0 6px 24px #213a6510 }
+.wf * {box-sizing:border-box}
+.wf .wf-hero {position:relative;isolation:isolate;padding:20px 22px;color:white;background:linear-gradient(125deg,#235798,#538cdb 60%,#99c6f2)}
+.wf .wf-rain,.wf .wf-storm,.wf .wf-cloud,.wf .wf-fog {background:linear-gradient(125deg,#293f68,#5377aa 66%,#95b0d3)}
+.wf-sky {width:31%;max-width:152px;position:absolute;right:5%;top:8%;z-index:-1;filter:drop-shadow(0 8px 10px #0c2f6225)}
+.wf-hills {position:absolute;inset:auto 0 0;width:100%;height:45%;z-index:-2}
+.wf-place {font-size:21px;font-weight:650;max-width:70%;overflow-wrap:anywhere}
+.wf-place small {display:inline-block;font-size:10px;border:1px solid #ffffff70;padding:2px 5px;border-radius:5px;vertical-align:middle}
+.wf-date,.wf-metrics {font-size:12px;margin-top:4px;color:#f2f7ff}
+.wf-temp {margin:12px 0 10px;line-height:1.2}
+.wf-temp b {font-size:46px;letter-spacing:-2px;font-weight:550}
+.wf-temp span {font-size:24px;color:#dfecff}
+.wf-temp strong {font-weight:500;margin-left:6px}
+.wf-metrics,.wf-caption,.wf footer {display:flex;align-items:center;gap:12px}
+.wf-metrics span+span {padding-left:12px;border-left:1px solid #ffffff66}
+.wf-days {padding:12px}
+.wf-caption,.wf footer {justify-content:space-between;color:#65728b;font-size:12px}
+.wf-caption {padding:2px 10px 9px}
+.wf-caption strong {color:#273952;font-size:14px}
+.wf button.wf-row {width:100%;border:0;background:transparent;display:grid;grid-template-columns:32px 42px 28px 62px 34px 1fr 36px;gap:5px;align-items:center;padding:6px 10px;text-align:left;font:inherit;font-size:13px;color:#293d5d;cursor:pointer;border-radius:9px}
+.wf button.wf-row:hover {background:#f3f6fc}
+.wf button.wf-row[aria-pressed=true] {color:#194fbe;background:#eaf2ff}
+.wf-row span:nth-child(2),.wf-low {font-size:12px;color:#65758e}
+.wf-icon {width:28px;height:28px}
+.wf-low,.wf-row strong:last-child {text-align:right}
+.wf-track {position:relative;height:5px;border-radius:6px;background:#e3eaf4}
+.wf-track i {position:absolute;top:0;height:100%;border-radius:6px;background:linear-gradient(90deg,#6daaf7,#f3c269);min-width:3px}
+.wf footer {border-top:1px solid #edf1f6;padding:12px 18px;line-height:1.6;font-size:11px}
+.wf footer a {color:#49678e;text-decoration:none}
+.wf button.wf-add {background:#265bcb;color:white;cursor:pointer;padding:9px 12px;border-radius:9px;font-size:13px;white-space:nowrap;border:0}
+.wf button.wf-add:hover {background:#194cae}
+.wf p[role=alert] {margin:0;padding:0 14px 12px;color:#ae3740}
+@container (max-width:390px) {
+ .wf .wf-hero {padding:16px}
+ .wf-days {padding:9px 6px}
+ .wf button.wf-row {grid-template-columns:30px 36px 24px 29px 1fr 32px;gap:4px;padding:5px 7px;font-size:12px}
+ .wf-row .wf-condition {display:none}
+ .wf footer {padding:10px;gap:5px}
+ .wf-temp b {font-size:38px}
+ .wf-temp span {font-size:19px}
+ .wf-icon {width:24px;height:24px}
+ .wf-metrics {gap:7px;font-size:11px}
+ .wf-metrics span+span {padding-left:7px}
+ .wf button.wf-add {font-size:12px;padding:8px}
+}
+`;
+
+// ../../plugins/weather/WeatherCard.tsx
+var import_jsx_runtime2 = require("react/jsx-runtime");
+function Sky({ icon, large = false }) {
+  const sun = icon === "sun" || icon === "partly";
+  return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("svg", { "aria-hidden": "true", className: large ? "wf-sky" : "wf-icon", viewBox: "0 0 80 70", fill: "none", children: [
+    sun && /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("g", { transform: icon === "partly" ? "translate(9 -6) scale(.88)" : "", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("circle", { cx: "40", cy: "35", r: "27", fill: "#ffd066", opacity: ".26" }),
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("circle", { cx: "40", cy: "35", r: "19", fill: "#ffbb44" }),
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("circle", { cx: "39", cy: "33", r: "17", fill: "#ffdb72" }),
+      Array.from({ length: 8 }, (_, i) => /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("path", { d: "M40 5v4", stroke: "#ffbf54", strokeLinecap: "round", strokeWidth: "4", transform: `rotate(${45 * i} 40 35)` }, i))
+    ] }),
+    icon !== "sun" && /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("g", { transform: icon === "partly" ? "translate(0 13) scale(.92)" : "", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("path", { fill: large ? "#c4ddfb" : "#92b4e3", d: "M23 43a12 12 0 0 1 0-24 19 19 0 0 1 36 3 11 11 0 0 1 1 22Z" }),
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("path", { fill: large ? "#fff" : "#c3daf6", d: "M17 48a10 10 0 0 1 0-20 16 16 0 0 1 30-2 12 12 0 1 1 5 22Z" }),
+      icon === "storm" && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("path", { fill: "#ffbe44", d: "M39 37 27 54h9l-3 14 18-20h-9l6-11Z" }),
+      icon === "rain" && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("path", { d: "M25 53l-4 8m20-8-6 12m22-12-4 8", stroke: large ? "#cbeeff" : "#468afa", strokeWidth: "5", strokeLinecap: "round" }),
+      icon === "snow" && [22, 39, 56].map((x) => /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("circle", { cx: x, cy: "57", r: "4", fill: "#84c4ed" }, x)),
+      icon === "fog" && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("path", { d: "M16 54h43m-30 8h31", stroke: "#b4c7dd", strokeWidth: "4", strokeLinecap: "round" })
+    ] })
+  ] });
+}
+function weekday(date) {
+  return "周" + "日一二三四五六"[new Date(date).getUTCDay()];
+}
+function WeatherCard({ data, selected, saveSelection: saveSelection2 }) {
+  const [index, setIndex] = (0, import_react2.useState)(0);
+  const [busy, setBusy] = (0, import_react2.useState)(false);
+  const [error, setError] = (0, import_react2.useState)("");
+  const day2 = data.days[index];
+  const min = Math.min(...data.days.map((d) => d.low));
+  const range = Math.max(1, Math.max(...data.days.map((d) => d.high)) - min);
+  const id = `${data.city}/${day2.date}`;
+  const added = selected?.some((item) => item.id === id);
+  async function toggle() {
+    if (!saveSelection2 || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await saveSelection2(added ? [] : [{ id, label: `${data.city} · ${describeDay(day2)}，最大风速 ${day2.wind} km/h` }]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "选中失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+  const updated = new Date(data.updatedAt).toLocaleString("zh-CN", {
+    timeZone: data.timezone,
+    month: "numeric",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false
+  });
+  const live = data.source === "Open-Meteo";
+  return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("article", { className: "wf", "aria-label": data.city + "天气预报", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("style", { children: css }),
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("header", { className: "wf-hero wf-" + day2.icon, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("svg", { className: "wf-hills", viewBox: "0 0 470 86", preserveAspectRatio: "none", "aria-hidden": "true", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("path", { d: "M0 70Q112 17 256 52T470 8V86H0", fill: "#fff", opacity: ".12" }),
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("path", { d: "M0 82Q100 65 199 72T370 54T470 46V86H0", fill: "#244aa1", opacity: ".15" })
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Sky, { icon: day2.icon, large: true }),
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "wf-place", children: [
+        data.city,
+        " ",
+        !live && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("small", { children: "离线样例" })
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "wf-date", children: [
+        day2.date.slice(5).replace("-", " 月 "),
+        " 日 · ",
+        weekday(day2.date)
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "wf-temp", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("b", { children: [
+          day2.high,
+          "°"
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("span", { children: [
+          " / ",
+          day2.low,
+          "°"
+        ] }),
+        " ",
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("strong", { children: day2.condition })
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "wf-metrics", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("span", { children: [
+          "降水概率 ",
+          day2.rain,
+          "%"
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("span", { children: [
+          "最大风速 ",
+          day2.wind,
+          " km/h"
+        ] })
+      ] })
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "wf-days", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "wf-caption", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("strong", { children: [
+          data.days.length,
+          " 天预报"
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { children: "最低 / 最高 · °C" })
+      ] }),
+      data.days.map((d, i) => /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
+        "button",
+        {
+          type: "button",
+          "aria-pressed": i === index,
+          className: "wf-row",
+          "aria-label": describeDay(d),
+          onClick: () => {
+            setIndex(i);
+            setError("");
+          },
+          children: [
+            /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("strong", { children: weekday(d.date) }),
+            /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { children: d.date.slice(5).replace("-", "/") }),
+            /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Sky, { icon: d.icon }),
+            /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "wf-condition", children: d.condition }),
+            /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("span", { className: "wf-low", children: [
+              d.low,
+              "°"
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "wf-track", children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("i", { style: {
+              left: (d.low - min) / range * 100 + "%",
+              right: (1 - (d.high - min) / range) * 100 + "%"
+            } }) }),
+            /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("strong", { children: [
+              d.high,
+              "°"
+            ] })
+          ]
+        },
+        d.date
+      ))
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("footer", { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { children: [
+        live ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("a", { href: "https://open-meteo.com/", target: "_blank", rel: "noreferrer", children: "Open-Meteo ↗" }) : data.source,
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("br", {}),
+        "当地 ",
+        updated,
+        " 获取"
+      ] }),
+      saveSelection2 && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", className: "wf-add", disabled: busy, onClick: () => void toggle(), children: busy ? "保存中…" : added ? "移出对话" : "＋ 加入对话" })
+    ] }),
+    error && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { role: "alert", children: error })
+  ] });
+}
+
+// ../../plugins/weather/client.tsx
+var client_default2 = defineRenderer({
+  id: "weather.forecast",
+  schema: forecast,
+  examples: [{ surfaceId: "weather.forecast", queryTool: "weather_query", say: "上海未来七天天气怎么样", args: { city: "上海", days: 7 } }],
+  component: WeatherCard
+});
+
+// ../../plugins/quotes/schema.ts
+var MAX_SYMBOLS = 8;
+var quote = object({
+  symbol: string().required(),
+  code: string().required(),
+  name: string().required(),
+  price: nullable(decimal()),
+  prevClose: nullable(decimal()),
+  open: nullable(decimal()),
+  high: nullable(decimal()),
+  low: nullable(decimal()),
+  change: nullable(decimal()),
+  changePct: nullable(decimal()),
+  volume: nullable(decimal()),
+  amount: nullable(decimal()),
+  tradedAt: nullable(string())
+});
+var board = object({
+  source: string().required(),
+  asOf: string().required(),
+  defaulted: boolean().required(),
+  requested: strings().required(),
+  quotes: rows(quote, 1, MAX_SYMBOLS),
+  unresolved: strings().required(),
+  missing: strings().required(),
+  skipped: strings().required(),
+  opens: integer().min(1).required()
+});
+
+// ../../plugins/quotes/client.tsx
+var import_jsx_runtime3 = require("react/jsx-runtime");
+var columns = ["名称 / 代码", "最新", "涨跌", "涨跌幅", "今开", "最高", "最低", "成交额"];
+function price(value, signed = false, unit = "") {
+  return value === null ? "—" : (signed && value > 0 ? "+" : "") + value.toFixed(2) + unit;
+}
+function amount(value) {
+  if (value === null) return "—";
+  if (value >= 1e8) return price(value / 1e8, false, "亿");
+  if (value >= 1e4) return price(value / 1e4, false, "万");
+  return value.toFixed(0);
+}
+function QuotesCard({ data }) {
+  const notes = [
+    data.unresolved.length ? "未识别 · " + data.unresolved.join("、") : "",
+    data.missing.length ? "暂无数据 · " + data.missing.join("、") : "",
+    data.skipped.length ? `仅查询前 ${MAX_SYMBOLS} 个，已跳过 ` + data.skipped.join("、") : ""
+  ].filter(Boolean);
+  return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("article", { className: "agentic-quotes", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("style", { children: styles }),
+    /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("header", { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("strong", { children: data.defaulted ? "行情快照 · 默认看板" : "行情快照" }),
+      /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("span", { children: [
+        "行情时点 ",
+        data.quotes[0].tradedAt ?? "—"
+      ] })
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "aq-grid", children: /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("table", { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("thead", { children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("tr", { children: columns.map((title) => /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("th", { children: title }, title)) }) }),
+      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("tbody", { children: data.quotes.map((q) => /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("tr", { className: !q.change ? "" : q.change > 0 ? "aq-up" : "aq-down", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("td", { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("strong", { children: q.name }),
+          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("small", { children: q.symbol })
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("td", { children: price(q.price) }),
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("td", { children: price(q.change, true) }),
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("td", { children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("b", { children: price(q.changePct, true, "%") }) }),
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("td", { children: price(q.open) }),
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("td", { children: price(q.high) }),
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("td", { children: price(q.low) }),
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("td", { children: amount(q.amount) })
+      ] }, q.symbol)) })
+    ] }) }),
+    notes.map((note) => /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("p", { children: note }, note)),
+    /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("footer", { children: [
+      data.source,
+      " · 读取于 ",
+      new Date(data.asOf).toLocaleTimeString("zh-CN", { hour12: false })
+    ] })
+  ] });
+}
+var client_default3 = defineRenderer({
+  id: "quotes",
+  schema: board,
+  component: QuotesCard,
+  examples: [{ surfaceId: "market.quotes", say: "看下最新的上证指数", args: { symbols: ["上证指数"] } }]
+});
+var styles = `
+.agentic-quotes {container-type:inline-size;flex:none;overflow:hidden;background:#fff;border:1px solid #d9e3ef;border-radius:14px;color:#203454;font:13px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+.agentic-quotes header,.agentic-quotes footer {display:flex;flex-wrap:wrap;gap:3px 14px;justify-content:space-between;align-items:center;padding:14px 16px;background:#f4f7fc;color:#556887;font-size:11px}
+.agentic-quotes header strong {font-size:15px;color:#203454}
+.agentic-quotes .aq-grid {overflow:auto}
+.agentic-quotes table {width:100%;border-collapse:collapse;white-space:nowrap;font-size:12px}
+.agentic-quotes :is(th,td) {text-align:right;padding:12px 5px;border-top:1px solid #e9edf5}
+.agentic-quotes th {font-size:11px;color:#617089;font-weight:500}
+.agentic-quotes :is(th,td):first-child {text-align:left;padding-left:12px}
+.agentic-quotes :is(th,td):last-child {padding-right:12px}
+.agentic-quotes small {display:block;color:#64748b;font:11px/1.5 ui-monospace,monospace}
+.agentic-quotes .aq-up {--tone:#c43543;--tint:#fff0ef}
+.agentic-quotes .aq-down {--tone:#08795a;--tint:#e5f7ef}
+.agentic-quotes td:nth-child(n+2):nth-child(-n+4) {color:var(--tone,inherit)}
+.agentic-quotes b {background:var(--tint,#f1f4f9);border-radius:6px;padding:4px}
+.agentic-quotes p {margin:0;padding:6px 12px;color:#874800;background:#fff8e6;font-size:12px;overflow-wrap:anywhere}
+@container (max-width:530px) {
+ .agentic-quotes :is(th,td):nth-child(n+5) {display:none}
+ .agentic-quotes :is(th,td):nth-child(4) {padding-right:10px}
+ .agentic-quotes :is(th,td) {padding:10px 3px}
+}
+`;
+
+// ../../plugins/files/client.tsx
+var import_react3 = require("react");
+
+// ../../plugins/files/schema.ts
+var MAX_ENTRIES = 200;
+var entry = object({
+  name: string({ trim: false }).required(),
+  kind: oneOf("dir", "file").required(),
+  rel: string({ trim: false }).required(),
+  size: integer().min(0),
+  modifiedAt: string()
+});
+var listing = object({
+  root: string({ trim: false }).required(),
+  rootPath: string({ trim: false }).required(),
+  path: string({ trim: false }).required(),
+  ext: strings().required(),
+  entries: rows(entry, 0, MAX_ENTRIES),
+  total: integer().min(0).required(),
+  truncated: boolean().required(),
+  at: string().required()
+});
+
+// ../../plugins/files/style.client.ts
+var styles2 = `
+.agentic-files {container-type:inline-size;flex:none;overflow:hidden;border:1px solid #d9e3ef;border-radius:14px;background:#fff;color:#203454;font:13px/1.5 system-ui,sans-serif}
+.agentic-files header,.agentic-files footer>div {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;color:#556887;font-size:12px}
+.agentic-files header,.agentic-files footer {background:#f4f7fc;padding:13px 15px}
+.agentic-files header strong {font-size:14px;color:#203454;overflow-wrap:anywhere}
+.agentic-files p {margin:0;padding:12px;color:#556887}
+.agentic-files p[role=alert] {color:#ad313b}
+.agentic-files .af-scroll {max-height:46vh;overflow:auto}
+.agentic-files table {width:100%;border-collapse:collapse;font-size:12px}
+.agentic-files :is(th,td) {padding:9px 10px;white-space:nowrap;text-align:right;border-bottom:1px solid #edf1f6;color:#60718e}
+.agentic-files th {position:sticky;top:0;background:white;font-weight:500;z-index:1}
+.agentic-files :is(th,td):first-child {text-align:left;width:100%}
+.agentic-files td:first-child {color:#203454}
+.agentic-files label {display:flex;align-items:center;gap:7px;color:inherit;margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.agentic-files label:has(input:enabled) {cursor:pointer}
+.agentic-files svg,.agentic-files input.agentic-pick {flex:none;width:15px;height:15px;accent-color:#2454c7;padding:0;margin:0}
+.agentic-files .agentic-in-chat {background:#eff6ff}
+.agentic-files footer .af-chips {justify-content:flex-start;margin-top:10px}
+.agentic-files button {cursor:pointer;font:inherit;border:0;border-radius:8px;background:#e1eaf9;color:#234a96;padding:5px 9px;overflow-wrap:anywhere}
+.agentic-files button.agentic-add {background:#2454c7;color:white;padding:8px 12px}
+.agentic-files button:disabled {opacity:.5;cursor:default}
+.agentic-files button:enabled:hover {filter:brightness(.95)}
+@container (max-width:420px) { .agentic-files :is(th,td):last-child {display:none} }
+`;
+
+// ../../plugins/files/client.tsx
+var import_jsx_runtime4 = require("react/jsx-runtime");
+function size(bytes) {
+  if (bytes === void 0) return "—";
+  if (bytes >= 1048576) return (bytes / 1048576).toFixed(1) + " MB";
+  if (bytes >= 1024) return (bytes / 1024).toFixed(1) + " KB";
+  return bytes + " B";
+}
+function FileIcon({ folder }) {
+  return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("svg", { "aria-hidden": "true", width: "16", height: "16", viewBox: "0 0 20 20", fill: "none", children: folder ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("path", { d: "M1 5a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2Z", fill: "#e1a442" }) : /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("path", { d: "M4 2h8l4 4v12H4zM11 2v5h5M7 10h6m-6 3h5", stroke: "#6986b8", strokeWidth: "1.4", strokeLinejoin: "round" }) });
+}
+function FilesCard({ data, surfaceSpec, selected = [], saveSelection: saveSelection2 }) {
+  const [picked, setPicked] = (0, import_react3.useState)([]);
+  const [busy, setBusy] = (0, import_react3.useState)(false);
+  const [error, setError] = (0, import_react3.useState)("");
+  const selection = surfaceSpec?.selection;
+  const selectable = !!selection && !!saveSelection2;
+  const limit = selection?.max ?? 20;
+  const idOf = (rel) => data.rootPath.replace(/\/+$/, "") + "/" + rel;
+  const joined = new Set(selected.map((item) => item.id));
+  const pending = picked.filter((rel) => !joined.has(idOf(rel)));
+  async function save(items) {
+    if (busy || !saveSelection2) return;
+    if (items.length > limit) return setError(`最多加入 ${limit} 个文件，请先移除几项`);
+    setBusy(true);
+    setError("");
+    try {
+      await saveSelection2(items);
+      setPicked([]);
+    } catch (error2) {
+      setError(error2 instanceof Error ? error2.message : "保存引用失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("article", { className: "agentic-files", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("style", { children: styles2 }),
+    /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("header", { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("strong", { children: [
+        data.root,
+        " / ",
+        data.path === "." ? "" : data.path + "/"
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("span", { children: [
+        data.total,
+        " 项",
+        data.truncated && ` · 仅显示前 ${data.entries.length} 项`
+      ] })
+    ] }),
+    !!data.ext.length && /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("p", { children: [
+      "筛选 .",
+      data.ext.join(" / ."),
+      " · 包含所有目录"
+    ] }),
+    !data.entries.length ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("p", { children: "这个目录下没有匹配的条目" }) : /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "af-scroll", children: /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("table", { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("thead", { children: /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("tr", { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("th", { children: "名称" }),
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("th", { children: "大小" }),
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("th", { children: "修改时间" })
+      ] }) }),
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("tbody", { children: data.entries.map((entry2) => {
+        const folder = entry2.kind === "dir";
+        const added = joined.has(idOf(entry2.rel));
+        const checked = picked.includes(entry2.rel);
+        return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("tr", { className: added ? "agentic-in-chat" : "", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("td", { children: /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("label", { children: [
+            selectable && !folder && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+              "input",
+              {
+                type: "checkbox",
+                className: "agentic-pick",
+                checked: added || checked,
+                disabled: busy || added || !checked && selected.length + pending.length >= limit,
+                onChange: () => setPicked((current) => checked ? current.filter((rel) => rel !== entry2.rel) : [...current, entry2.rel])
+              }
+            ),
+            /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(FileIcon, { folder }),
+            /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("span", { children: [
+              entry2.name,
+              folder && "/"
+            ] })
+          ] }) }),
+          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("td", { children: size(entry2.size) }),
+          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("td", { children: entry2.modifiedAt ? new Date(entry2.modifiedAt).toLocaleString("zh-CN", {
+            month: "2-digit",
+            day: "2-digit",
+            hour: "2-digit",
+            minute: "2-digit",
+            hour12: false
+          }) : "—" })
+        ] }, entry2.rel);
+      }) })
+    ] }) }),
+    selectable && /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("footer", { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("span", { children: [
+          selected.length + pending.length,
+          " / ",
+          limit,
+          " 个文件"
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+          "button",
+          {
+            type: "button",
+            className: "agentic-add",
+            disabled: busy || !pending.length,
+            onClick: () => void save([...selected, ...pending.map((label) => ({ id: idOf(label), label }))]),
+            children: busy ? "保存中…" : "添加到对话" + (pending.length ? `（${pending.length}）` : "")
+          }
+        )
+      ] }),
+      !!selected.length && /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "af-chips", children: [
+        selected.map((item) => /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
+          "button",
+          {
+            className: "agentic-chip",
+            type: "button",
+            disabled: busy,
+            "aria-label": "移除 " + item.label,
+            onClick: () => void save(selected.filter((other) => other.id !== item.id)),
+            children: [
+              item.label,
+              " ×"
+            ]
+          },
+          item.id
+        )),
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("button", { type: "button", disabled: busy, className: "agentic-chip-clear", onClick: () => void save([]), children: "清空" })
+      ] })
+    ] }),
+    error && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("p", { role: "alert", children: error })
+  ] });
+}
+var client_default4 = defineRenderer({
+  id: "files",
+  schema: listing,
+  component: FilesCard,
+  examples: [{ surfaceId: "files.browse", say: "看看这个项目有哪些文件", args: {} }]
+});
+
+// ../build/registry.ts
+var groups = {
+  "hello-world": [client_default].flat(),
+  "weather": [client_default2].flat(),
+  "quotes": [client_default3].flat(),
+  "files": [client_default4].flat()
+};
+var renderers = Object.values(groups).flat();
+
+// src/client/views.tsx
+var import_jsx_runtime5 = require("react/jsx-runtime");
+function viewOf(event) {
+  return renderers.find((renderer) => renderer.id === event?.target?.view) ?? null;
+}
+function UnknownView(props) {
+  const summary = props.event?.target?.params?.summary;
+  if (typeof summary === "string") {
+    return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "hw-unknown", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("strong", { children: "视图不可用，已显示文字摘要" }),
+      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { style: { whiteSpace: "pre-line" }, children: summary })
+    ] });
+  }
+  return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "hw-unknown", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("strong", { children: "这个面没有对应的视图实现" }),
+    /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("span", { children: [
+      "面 ",
+      String(props.event?.surface ?? "—"),
+      " · view ",
+      String(props.event?.target?.view ?? "—")
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("span", { children: [
+      "会话 ",
+      short(String(props.event?.sessionId ?? ""))
+    ] })
+  ] });
+}
+var VIEW_STYLES = `
+.hw-chips-label { font-size: 10px; color: #6b7684; }
+.hw-chip { max-width: 100%; overflow-wrap: anywhere; display: inline-flex; align-items: center; gap: 2px; padding: 2px 4px 2px 8px; border: 1px solid #bfe3d2; border-radius: 999px; background: #f0f9f4; font-size: 11px; }
+.hw-chip-x { padding: 0 4px; border: none; background: none; color: #6b7684; font-size: 12px; line-height: 1; cursor: pointer; }
+.hw-chip-x:hover:not(:disabled) { color: #b3261e; }
+.hw-chip-clear { padding: 2px 8px; border: 1px solid #d5dae1; border-radius: 999px; background: #fff; color: #6b7684; font-size: 10px; cursor: pointer; }
+.hw-chip-x:disabled, .hw-chip-clear:disabled { opacity: 0.5; cursor: not-allowed; }
+.hw-unknown { display: flex; flex-direction: column; gap: 6px; padding: 16px; border: 1px dashed #d5dae1; border-radius: 10px; background: #fff; color: #6b7684; font-size: 11px; }
+.hw-unknown strong { font-size: 13px; color: #9a5b00; }
+`;
+
+// src/client/selection-dock.tsx
+var import_react5 = require("react");
+
+// src/client/selection-store.ts
+var import_react4 = require("react");
+var API = "/agentic";
+var EMPTY = { sessionId: null, surface: null, items: [] };
+var mirror = EMPTY;
+var revision = 0;
+var listeners = /* @__PURE__ */ new Set();
+function publish(next) {
+  revision += 1;
+  mirror = next;
+  for (const listener of listeners) listener();
+}
+function useSelectionMirror() {
+  return (0, import_react4.useSyncExternalStore)(
+    (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    () => mirror
+  );
+}
+function applySelectionEvent(event) {
+  publish({
+    sessionId: typeof event?.sessionId === "string" ? event.sessionId : null,
+    surface: typeof event?.surface === "string" ? event.surface : null,
+    items: Array.isArray(event?.items) ? event.items.filter((item) => typeof item?.id === "string").map((item) => ({ id: item.id, label: typeof item.label === "string" ? item.label : item.id })) : []
+  });
+}
+async function restoreSelection(sessionId) {
+  const before = revision;
+  const response = await fetch("/agentic-workspace/selection?sessionId=" + encodeURIComponent(sessionId));
+  const body = await response.json();
+  if (before !== revision) return;
+  if (!response.ok || !body.ok || body.sessionId !== sessionId) throw new Error("待发引用读取失败");
+  applySelectionEvent({ ...body.selection, sessionId });
+}
+function resetSelectionMirror() {
+  publish(EMPTY);
+}
+async function saveSelection(ownerSessionId, surface, items) {
+  if (ownerSessionId === "" || surface === "") throw new Error("事件里没有会话或面，无法提交选中");
+  const before = revision;
+  const response = await fetch(`${API}/selection`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "content-type": "application/json", "x-agentic-protocol": "3" },
+    body: JSON.stringify({ sessionId: ownerSessionId, surface, items })
+  });
+  const body = await response.json().catch(() => null);
+  if (before !== revision) return;
+  if (!response.ok || body?.ok !== true) {
+    throw new Error(typeof body?.message === "string" ? body.message : `POST /agentic/selection 返回 ${response.status}`);
+  }
+  publish({
+    sessionId: ownerSessionId,
+    surface: typeof body.surface === "string" ? body.surface : null,
+    items: Array.isArray(body.items) ? body.items : []
+  });
+}
+
+// src/client/selection-dock.tsx
+var import_jsx_runtime6 = require("react/jsx-runtime");
+function SelectionDock(props) {
+  const mirror2 = useSelectionMirror();
+  const [busy, setBusy] = (0, import_react5.useState)(false);
+  const [note, setNote] = (0, import_react5.useState)(null);
+  const sessionId = typeof props.session?.sessionId === "string" ? props.session.sessionId : "";
+  const active = mirror2.sessionId !== null && mirror2.items.length > 0 && mirror2.sessionId === sessionId;
+  async function submit(items) {
+    const ownerSessionId = mirror2.sessionId;
+    const surface = mirror2.surface;
+    if (ownerSessionId === null || surface === null) return;
+    setBusy(true);
+    try {
+      await saveSelection(ownerSessionId, surface, items);
+      setNote(null);
+    } catch (error) {
+      setNote(`没改成：${messageOf(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (!active) return null;
+  return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "hw-dock", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("span", { className: "hw-chips-label", children: [
+      "已加入对话 · ",
+      mirror2.items.length,
+      " 项"
+    ] }),
+    mirror2.items.map((item) => /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("span", { className: "hw-chip", title: item.id, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { children: item.label }),
+      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+        "button",
+        {
+          type: "button",
+          className: "hw-chip-x",
+          title: "移出对话",
+          disabled: busy,
+          onClick: () => void submit(mirror2.items.filter((other) => other.id !== item.id)),
+          children: "×"
+        }
+      )
+    ] }, item.id)),
+    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("button", { type: "button", className: "hw-chip-clear", disabled: busy, onClick: () => void submit([]), children: "清空" }),
+    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "hw-dock-note", children: note ?? "随下一条消息带入 · 选中是指向，不是事实" })
+  ] });
+}
+
+// src/client/session.ts
+var import_react6 = require("react");
+var REFERENCE_SOURCE = "helloWorkspace";
+function useSessionReference(ctx, sessionId, onError) {
+  const [reference, setReference] = (0, import_react6.useState)(null);
+  const live = (0, import_react6.useRef)(null);
+  const stepping = (0, import_react6.useRef)([]);
+  const drainable = (0, import_react6.useRef)([]);
+  (0, import_react6.useEffect)(() => {
+    const client = ctx;
+    if (!client || sessionId === null) {
+      const previous2 = live.current;
+      live.current = null;
+      if (previous2 !== null) stepping.current.push(previous2);
+      setReference(null);
+      return;
+    }
+    let next;
+    try {
+      next = client.sessions.retain(sessionId, { source: REFERENCE_SOURCE });
+    } catch (error) {
+      onError(`会话 ${sessionId} 无法打开：${error instanceof Error ? error.message : String(error)}`);
+      setReference(null);
+      return;
+    }
+    const previous = live.current;
+    live.current = next;
+    setReference(next);
+    if (previous !== null) stepping.current.push(previous);
+    if (client.sessions.list.getSnapshot().byId[sessionId] === void 0) {
+      void client.sessions.refresh().catch(() => {
+      });
+    }
+  }, [sessionId, ctx, onError]);
+  (0, import_react6.useEffect)(() => {
+    const ready = drainable.current.splice(0);
+    drainable.current = stepping.current;
+    stepping.current = [];
+    if (ready.length === 0) return;
+    setTimeout(() => {
+      for (const ref of ready) releaseQuietly(ref);
+    }, 0);
+  });
+  (0, import_react6.useEffect)(
+    () => () => {
+      const final = live.current;
+      live.current = null;
+      if (final === null) return;
+      setTimeout(() => releaseQuietly(final), 0);
+    },
+    []
+  );
+  return reference;
+}
+function releaseQuietly(reference) {
+  try {
+    reference.release();
+  } catch {
+  }
+}
+
+// src/client/index.tsx
+var import_jsx_runtime7 = require("react/jsx-runtime");
+var name = "agenticui-workspace";
+var inject = ["slots", "layout", "sessions"];
+var PANEL_ID = "agenticui-workspace";
+var API2 = "/agentic";
+var VERSION = 3;
+var CSS_TAG = "dsh-agenticui-workspace";
+var clientCtx = null;
+var SHELL_STYLES = `
 .hw-frame { display: flex; height: 100%; min-height: 0; background: #f7f8f9; color: #1b232c; font: 13px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; }
 .hw-left { width: 360px; flex: 0 0 auto; display: flex; flex-direction: column; gap: 12px; padding: 16px; overflow: auto; border-right: 1px solid #e3e7ec; background: #fbfcfd; }
 .hw-brand { display: flex; flex-direction: column; gap: 2px; }
+.hw-tabs {display:flex;gap:4px;background:#e9eef6;padding:4px;border-radius:10px}
+.hw-tabs button {flex:1;cursor:pointer;border:0;border-radius:7px;background:transparent;color:#536580;font:inherit;padding:6px}
+.hw-tabs button[aria-pressed=true] {background:white;color:#204fbc;box-shadow:0 1px 4px #162b5215}
 .hw-brand strong { font-size: 14px; }
 .hw-brand span { font-size: 11px; color: #6b7684; }
 .hw-idle { display: flex; flex-direction: column; gap: 6px; padding: 18px 16px; border: 1px dashed #e3e7ec; border-radius: 10px; background: #fff; }
@@ -136,681 +1302,225 @@ const SHELL_STYLES = `
 .hw-dock-note { margin-left: auto; color: #6b7684; }
 @media (max-width: 1180px) { .hw-left { width: 300px; } }
 `;
-/**
- * 工作台面板：左 workspace、右原生会话。
- * @param props 框架注入的会话座位与工厂渲染能力
- */
 function WorkspacePanel(props) {
-    const [handshake, setHandshake] = (0, react_1.useState)(null);
-    const [sessionId, setSessionId] = (0, react_1.useState)(null);
-    const [sessionNote, setSessionNote] = (0, react_1.useState)(null);
-    /** 最近一条 navigate 事件：页面由 `views.tsx` 按 view 名画，面板不认具体页面。 */
-    const [navigate, setNavigate] = (0, react_1.useState)(null);
-    /**
-     * 会话单份选中：与 Composer 引用条同读一份壳级镜像（selection-store）。
-     * 刷新后镜像清空；宿主那一份随下一条 prompt 消费后广播空事件，两边同步消失。
-     */
-    const selection = (0, selection_store_1.useSelectionMirror)();
-    const [log, setLog] = (0, react_1.useState)([]);
-    /** 演示会话失效只重试一次：避免「打不开 → 新建 → 又打不开」无限循环。 */
-    const retried = (0, react_1.useRef)(false);
-    const addLog = (0, react_1.useCallback)((line) => {
-        setLog((previous) => [line, ...previous].slice(0, 6));
-    }, []);
-    const noteSession = (0, react_1.useCallback)((message) => setSessionNote(message), []);
-    const reference = (0, session_1.useSessionReference)(clientCtx, sessionId, noteSession);
-    // 1. 握手，并确保有一条可用的演示会话（刷新复用，失效重建）
-    (0, react_1.useEffect)(() => {
-        let cancelled = false;
-        void (async () => {
-            try {
-                const response = await fetch(`${API}/status`, { credentials: 'same-origin' });
-                /** @type {any} */
-                const status = await response.json().catch(() => null);
-                if (cancelled)
-                    return;
-                const next = {
-                    ok: status?.ok === true,
-                    version: typeof status?.protocolVersion === 'number' ? status.protocolVersion : null,
-                    namespace: typeof status?.namespace === 'string' ? status.namespace : null,
-                    surfaces: typeof status?.surfaceCount === 'number' ? status.surfaceCount : 0,
-                    workspace: typeof status?.workspace?.path === 'string' ? status.workspace.path : null,
-                };
-                setHandshake(next);
-                if (!next.ok) {
-                    addLog('握手失败：/agentic 没挂上，或这一页没通过栅栏');
-                    return;
-                }
-                addLog(`握手成功：协议 v${next.version} · ${next.namespace} · ${next.surfaces} 个面`);
-                const stored = window.sessionStorage.getItem(SESSION_KEY);
-                if (stored !== null) {
-                    setSessionId(stored);
-                    addLog(`复用演示会话 ${(0, format_1.short)(stored)}`);
-                    return;
-                }
-                addLog('准备演示会话：等 host 的会话服务就绪');
-                const created = await createSession(next.workspace);
-                if (cancelled)
-                    return;
-                setSessionId(created);
-                addLog(`新建演示会话 ${(0, format_1.short)(created)}`);
-            }
-            catch (error) {
-                if (!cancelled)
-                    addLog(`握手中断：${(0, format_1.messageOf)(error)}`);
-            }
-        })();
-        return () => {
-            cancelled = true;
-        };
-    }, [addLog]);
-    // 2. 记下的会话打不开（例如 DSH 重启后 id 失效）：清掉暂存，重建一条
-    (0, react_1.useEffect)(() => {
-        if (sessionId === null || reference !== null || sessionNote === null || retried.current)
-            return;
-        retried.current = true;
-        window.sessionStorage.removeItem(SESSION_KEY);
-        void (async () => {
-            try {
-                const created = await createSession(handshake?.workspace ?? null);
-                setSessionNote(null);
-                setSessionId(created);
-                addLog(`原会话打不开，已新建 ${(0, format_1.short)(created)}`);
-            }
-            catch (error) {
-                setSessionNote(`新建会话失败：${(0, format_1.messageOf)(error)}`);
-            }
-        })();
-    }, [sessionId, reference, sessionNote, handshake, addLog]);
-    // 3. 订阅事件流：navigate 到了就交给 view 注册表，然后回执
-    (0, react_1.useEffect)(() => {
-        const source = new EventSource(`${API}/events`);
-        source.onopen = () => addLog('事件流已连（SSE）');
-        source.onmessage = (message) => {
-            /** @type {any} */
-            let event;
-            try {
-                event = JSON.parse(message.data);
-            }
-            catch {
-                return;
-            }
-            if (event?.kind === 'selection-changed') {
-                // 选中是会话级状态：POST 与 SSE 都写同一份壳级镜像，左栏与 Composer 引用条随之更新
-                (0, selection_store_1.applySelectionEvent)(event);
-                addLog(`selection-changed：${String(event.surface ?? '—')} · ${Array.isArray(event.items) ? event.items.length : 0} 项`);
-                return;
-            }
-            if (event?.kind !== 'navigate')
-                return;
-            setNavigate(event);
-            const view = typeof event.target?.view === 'string' ? event.target.view : null;
-            addLog(`navigate ${String(event.surface ?? '—')} ← ${(0, format_1.short)(String(event.sessionId ?? ''))} → ${view === null ? '（没有声明 view）' : (0, views_1.viewOf)(event) === null ? `${view}（没有实现）` : `已画出 ${view}`}`);
-            void acknowledge(String(event.commandId ?? ''));
-        };
-        source.onerror = () => addLog('事件流断开，浏览器会自动重连');
-        return () => source.close();
-    }, [addLog]);
-    const Provider = props.SessionProvider;
-    const renderFactory = props.renderFactorySlot;
-    const sessionReady = Provider !== undefined && renderFactory !== undefined && reference !== null;
-    const matched = navigate === null ? null : (0, views_1.viewOf)(navigate);
-    /** 「界面选中」的壳侧上下文：面声明随 navigate 下发，已加入条目来自面板镜像。 */
-    const viewContext = navigate === null
-        ? undefined
-        : {
-            surfaceSpec: navigate.surfaceSpec ?? null,
-            selected: selection.sessionId === navigate.sessionId && selection.surface === navigate.surface
-                ? selection.items
-                : [],
-            saveSelection: (items) => (0, selection_store_1.saveSelection)(String(navigate.sessionId ?? ''), String(navigate.surface ?? ''), items),
-        };
-    return ((0, jsx_runtime_1.jsxs)("div", { className: "hw-frame", children: [(0, jsx_runtime_1.jsxs)("section", { className: "hw-left", children: [(0, jsx_runtime_1.jsxs)("header", { className: "hw-brand", children: [(0, jsx_runtime_1.jsx)("strong", { children: "Agentic Workspace" }), (0, jsx_runtime_1.jsx)("span", { children: handshake === null
-                                    ? '握手…'
-                                    : handshake.ok
-                                        ? `协议 v${handshake.version} · ${handshake.namespace} · ${handshake.surfaces} 个面`
-                                        : '握手失败' })] }), navigate === null ? ((0, jsx_runtime_1.jsxs)("div", { className: "hw-idle", children: [(0, jsx_runtime_1.jsx)("strong", { children: "\u7B49\u52A9\u624B\u628A\u754C\u9762\u8F6C\u8FC7\u6765" }), (0, jsx_runtime_1.jsx)("span", { children: "\u5728\u53F3\u4FA7\u4F1A\u8BDD\u91CC\u8BF4\u4E00\u53E5\u300C\u8DDF\u5F20\u4E09\u6253\u4E2A\u62DB\u547C\u300D\u6216\u300C\u770B\u4E0B\u6700\u65B0\u7684\u4E0A\u8BC1\u6307\u6570\u300D" })] })) : matched === null ? ((0, jsx_runtime_1.jsx)(views_1.UnknownView, { event: navigate })) : (matched.render(navigate, viewContext)), (0, jsx_runtime_1.jsx)("p", { className: "hw-hint", children: "\u5DE6\u8FB9\u662F workspace\uFF0C\u53F3\u8FB9\u662F DSH \u539F\u751F\u4F1A\u8BDD\u3002\u9875\u9762\u6765\u81EA\u63D2\u4EF6\uFF1A\u6A21\u578B\u628A\u59D3\u540D\u6216\u6807\u7684\u653E\u8FDB\u5DE5\u5177\u53C2\u6570\uFF0C host \u6309\u767B\u8BB0\u6821\u9A8C\u540E\u968F navigate \u4E8B\u4EF6\u9001\u5230\u8FD9\u91CC\uFF0C`views.tsx` \u6309 view \u540D\u67E5\u8868\u6E32\u67D3\uFF1B \u884C\u60C5\u7531\u63D2\u4EF6\u53BB\u771F\u5B9E\u63A5\u53E3\u53D6\uFF0C\u53D6\u4E0D\u5230\u5C31\u6574\u6B21\u5931\u8D25\uFF0C\u4E0D\u663E\u793A\u5047\u6570\u5B57\u3002" }), (0, jsx_runtime_1.jsx)("ul", { className: "hw-log", children: log.map((line, index) => ((0, jsx_runtime_1.jsx)("li", { children: line }, `${index}`))) }), sessionNote === null ? null : (0, jsx_runtime_1.jsx)("p", { className: "hw-error", children: sessionNote })] }), (0, jsx_runtime_1.jsx)("section", { className: "hw-right", children: sessionReady ? ((0, jsx_runtime_1.jsxs)(Provider, { session: reference, children: [props.renderSlot?.('agenticui.workspace.session', {}), renderFactory('conversation.content', { variant: 'embedded', phase: 'active', hero: false })] })) : ((0, jsx_runtime_1.jsx)("p", { className: "hw-wait", children: sessionNote ?? '正在准备会话…' })) })] }));
+  const [mode, setMode] = (0, import_react7.useState)("visual");
+  return /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(SessionPanel, { ...props, mode, setMode }, mode);
 }
-/** 新建会话的重试间隔（毫秒）：总等待约 4.6 秒，覆盖 host 服务激活窗口。 */
-const CREATE_DELAYS = [0, 150, 300, 600, 1200, 2400];
-function sleep(ms) {
-    return new Promise((resolve) => setTimeout(resolve, ms));
-}
-/**
- * 确保存在一条演示会话：优先复用 sessionStorage 里的 id，没有就新建。
- *
- * host 刚启动时 `session/create` 可能还报 `service-unavailable`
- * （typert gateway 里 sessionController 尚未激活），所以这里按退避重试：
- * 首屏宁可多等一会儿，也不要直接空着右栏。
- *
- * @param workspace 会话工作目录（取自带话里的 workspace.path）；null 表示交给 host 默认
- * @returns 会话 id
- */
-async function createSession(workspace) {
-    const client = clientCtx;
-    if (client === null)
-        throw new Error('client context 还没就位');
-    let lastError = null;
-    for (const delay of CREATE_DELAYS) {
-        if (delay > 0)
-            await sleep(delay);
-        try {
-            const created = workspace === null ? await client.sessions.create() : await client.sessions.create({ cwd: workspace });
-            window.sessionStorage.setItem(SESSION_KEY, created);
-            return created;
+function SessionPanel(props) {
+  const { mode } = props;
+  const [handshake, setHandshake] = (0, import_react7.useState)(null);
+  const [sessionId, setSessionId] = (0, import_react7.useState)(null);
+  const [sessionNote, setSessionNote] = (0, import_react7.useState)(null);
+  const [navigation, setNavigate] = (0, import_react7.useState)(null);
+  const selection = useSelectionMirror();
+  const [log, setLog] = (0, import_react7.useState)([]);
+  const navigate = navigation?.sessionId === sessionId ? navigation : null;
+  const addLog = (0, import_react7.useCallback)((line) => {
+    setLog((previous) => [line, ...previous].slice(0, 6));
+  }, []);
+  const noteSession = (0, import_react7.useCallback)((message) => setSessionNote(message), []);
+  const reference = useSessionReference(clientCtx, sessionId, noteSession);
+  (0, import_react7.useEffect)(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const response = await fetch(`${API2}/status`, { credentials: "same-origin" });
+        const status = await response.json().catch(() => null);
+        if (cancelled) return;
+        const next = {
+          ok: status?.ok === true && status.protocolVersion === VERSION,
+          version: typeof status?.protocolVersion === "number" ? status.protocolVersion : null,
+          namespace: typeof status?.namespace === "string" ? status.namespace : null,
+          surfaces: typeof status?.surfaceCount === "number" ? status.surfaceCount : 0
+        };
+        setHandshake(next);
+        if (!next.ok) {
+          setSessionNote("无法连接工作台，请检查服务并确认两端使用协议 v3");
+          return;
         }
-        catch (error) {
-            lastError = error;
-        }
-    }
-    throw lastError ?? new Error('session create failed');
-}
-/** 回执：告诉框架「这个面真的到了人眼前」。失败不影响画面，下一次打开是新指令。 */
-async function acknowledge(commandId) {
-    if (commandId === '')
+        addLog(`握手成功：协议 v${next.version} · ${next.namespace} · ${next.surfaces} 个面`);
+        const created = await createSession(mode);
+        if (cancelled) return;
+        setSessionId(created);
+        addLog(`演示会话 ${short(created)}`);
+      } catch (error) {
+        if (!cancelled) setSessionNote(`工作台连接失败：${messageOf(error)}`);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [addLog, mode]);
+  (0, import_react7.useEffect)(() => {
+    if (sessionId === null) return;
+    let active = true;
+    const source = new EventSource(`${API2}/events?protocol=${VERSION}&sessionId=${encodeURIComponent(sessionId)}`);
+    source.onopen = () => {
+      if (!active) return;
+      addLog("事件流已连（SSE）");
+      void restoreSelection(sessionId).catch((error) => {
+        if (active) addLog(messageOf(error));
+      });
+    };
+    source.onmessage = (message) => {
+      let event;
+      try {
+        event = JSON.parse(message.data);
+      } catch {
         return;
-    try {
-        await fetch(`${API}/navigate/ack`, {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ commandId, status: 'applied' }),
-        });
-    }
-    catch {
-        // 回执失败不改变本地画面；框架侧下一次打开会生成新的 commandId
-    }
+      }
+      if (!active || event?.sessionId !== sessionId) return;
+      if (event.kind === "selection-changed") {
+        applySelectionEvent(event);
+        addLog(
+          `selection-changed：${String(event.surface ?? "—")} · ${Array.isArray(event.items) ? event.items.length : 0} 项`
+        );
+        return;
+      }
+      if (event?.kind !== "navigate") return;
+      setNavigate(event);
+      addLog(`收到导航 ${String(event.surface)}`);
+    };
+    source.onerror = () => {
+      if (source.readyState === EventSource.CLOSED) setSessionNote("会话不可用，请刷新工作台");
+      else addLog("事件流断开，浏览器会自动重连");
+    };
+    return () => {
+      active = false;
+      source.close();
+      resetSelectionMirror();
+    };
+  }, [addLog, sessionId]);
+  const Provider = props.SessionProvider;
+  const renderFactory = props.renderFactorySlot;
+  const sessionReady = Provider !== void 0 && renderFactory !== void 0 && reference !== null;
+  const viewContext = navigate === null ? void 0 : {
+    surfaceSpec: navigate.surfaceSpec ?? null,
+    selected: selection.sessionId === navigate.sessionId && selection.surface === navigate.surface ? selection.items : [],
+    saveSelection: (items) => saveSelection(String(navigate.sessionId ?? ""), String(navigate.surface ?? ""), items)
+  };
+  return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "hw-frame", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("section", { className: "hw-left", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("header", { className: "hw-brand", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("strong", { children: "Agentic Workspace" }),
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { children: handshake === null ? "握手…" : handshake.ok ? `协议 v${handshake.version} · ${handshake.namespace} · 已安装 ${handshake.surfaces} 个面` : "握手失败" })
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("nav", { className: "hw-tabs", "aria-label": "工作台会话", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("button", { type: "button", "aria-pressed": mode === "visual", onClick: () => props.setMode("visual"), children: "A · 交互视图" }),
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("button", { type: "button", "aria-pressed": mode === "text", onClick: () => props.setMode("text"), children: "B · 仅文字" })
+      ] }),
+      mode === "text" ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "hw-idle", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("strong", { children: "文字会话" }),
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { children: "此会话仅提供已启用的文字查询工具，结果显示在右侧对话中。" })
+      ] }) : navigate === null ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "hw-idle", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("strong", { children: "等助手把界面转过来" }),
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { children: "在右侧会话提问，工具返回的视图会显示在这里。" })
+      ] }) : /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(ViewBoundary, { event: navigate, children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(MountedView, { event: navigate, context: viewContext }) }, navigate.commandId),
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("p", { className: "hw-hint", children: [
+        mode === "visual" && "点击「加入对话」，下一条消息会带上选中的内容。",
+        sessionId && /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("a", { href: `/hello-ui?sessionId=${encodeURIComponent(sessionId)}`, target: "_blank", rel: "noreferrer", children: "在独立页面查看当前会话" })
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("ul", { className: "hw-log", children: log.map((line, index) => /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("li", { children: line }, `${index}`)) }),
+      sessionNote === null ? null : /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { className: "hw-error", children: sessionNote })
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("section", { className: "hw-right", children: sessionReady ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Provider, { session: reference, children: [
+      props.renderSlot?.("agenticui.workspace.session", {}),
+      renderFactory("conversation.content", { variant: "embedded", phase: "active", hero: false })
+    ] }) : /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { className: "hw-wait", children: sessionNote ?? "正在准备会话…" }) })
+  ] });
 }
-/**
- * client 半面入口：注入样式、注册主面板并选中它。
- * @param ctx client context
- */
+var CREATE_DELAYS = [0, 150, 300, 600, 1200, 2400];
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+async function createSession(mode) {
+  let lastError = null;
+  for (const delay of CREATE_DELAYS) {
+    if (delay > 0) await sleep(delay);
+    try {
+      const response = await fetch("/agentic-workspace/session?mode=" + mode, { method: "POST", credentials: "same-origin" });
+      const body = await response.json();
+      if (!response.ok || !body.ok || !body.sessionId) throw new Error(body.message ?? "会话创建失败");
+      return body.sessionId;
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError ?? new Error("session create failed");
+}
+var ViewBoundary = class extends import_react7.Component {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  componentDidCatch() {
+    void acknowledge(this.props.event, "unavailable");
+  }
+  render() {
+    return this.state.failed ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(UnknownView, { event: this.props.event }) : this.props.children;
+  }
+};
+function MountedView({ event, context }) {
+  const matched = viewOf(event);
+  (0, import_react7.useEffect)(() => {
+    void acknowledge(event, matched ? "applied" : "unavailable");
+  }, [event, matched]);
+  return matched ? matched.render(event, context) : /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(UnknownView, { event });
+}
+async function acknowledge(event, status) {
+  const { sessionId, commandId } = event;
+  if (!sessionId || !commandId) return;
+  try {
+    await fetch(`${API2}/navigate/ack`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "content-type": "application/json", "x-agentic-protocol": String(VERSION) },
+      body: JSON.stringify({ sessionId, commandId, status })
+    });
+  } catch {
+  }
+}
 function apply(ctx) {
-    clientCtx = ctx;
-    ctx.effect(() => {
-        if (document.querySelector(`style[data-plugin-css="${CSS_TAG}"]`))
-            return () => { };
-        const tag = document.createElement('style');
-        tag.dataset.plugin = 'dsh-agenticui-workspace';
-        tag.dataset.pluginCss = CSS_TAG;
-        // 壳的布局与页面的视觉一起注入：加一个页面只要再提供 view + 它的样式
-        tag.textContent = SHELL_STYLES + views_1.VIEW_STYLES;
-        document.head.appendChild(tag);
-        return () => tag.remove();
-    }, 'agenticui-workspace: styles');
-    ctx.slots.inject('main', () => ctx.slots.register({
-        name: 'main',
+  clientCtx = ctx;
+  ctx.effect(() => {
+    if (document.querySelector(`style[data-plugin-css="${CSS_TAG}"]`)) return () => {
+    };
+    const tag = document.createElement("style");
+    tag.dataset.plugin = "dsh-agenticui-workspace";
+    tag.dataset.pluginCss = CSS_TAG;
+    tag.textContent = SHELL_STYLES + VIEW_STYLES;
+    document.head.appendChild(tag);
+    return () => tag.remove();
+  }, "agenticui-workspace: styles");
+  ctx.slots.inject(
+    "main",
+    () => ctx.slots.register(
+      {
+        name: "main",
         key: PANEL_ID,
-        children: { 'agenticui.workspace.session': { kind: 'single', scope: 'session' } },
-    }, WorkspacePanel));
-    // Composer 上方的「已加入对话」引用条：人把界面条目加进对话后，在输入框旁就能看见与移除
-    ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({ name: 'conversation.input.dock', id: 'agenticui-selection', order: 10 }, selection_dock_1.SelectionDock));
-    // 打开页面就进这个面板：左侧 workspace 与右侧会话同屏，不先显示 DSH 默认会话页
-    ctx.effect(() => {
-        ctx.layout.selectPanel(PANEL_ID);
-        return () => {
-            ctx.layout.selectPanel(null);
-            (0, selection_store_1.resetSelectionMirror)();
-            clientCtx = null;
-        };
-    }, 'agenticui-workspace: select panel');
+        children: { "agenticui.workspace.session": { kind: "single", scope: "session" } }
+      },
+      WorkspacePanel
+    )
+  );
+  ctx.slots.inject(
+    "conversation.input.dock",
+    () => ctx.slots.register(
+      { name: "conversation.input.dock", id: "agenticui-selection", order: 10 },
+      SelectionDock
+    )
+  );
+  ctx.effect(() => {
+    const requested = new URLSearchParams(window.location.search).get("agentic") === "1";
+    if (requested) ctx.layout.selectPanel(PANEL_ID);
+    return () => {
+      if (requested) ctx.layout.selectPanel(null);
+      resetSelectionMirror();
+      clientCtx = null;
+    };
+  }, "agenticui-workspace: select panel");
 }
-		},
-		"selection-dock": function (module, exports, require) {
-"use strict";
-Object.defineProperty(exports, "__esModule", { value: true });
-exports.SelectionDock = SelectionDock;
-const jsx_runtime_1 = require("react/jsx-runtime");
-/**
- * Composer 上方的「已加入对话」引用条（`conversation.input.dock`，session 作用域）。
- *
- * Add to Chat 的完整形态：人把界面条目加进对话后，在输入框旁就能看见加了什么、
- * 逐项移除或清空 —— 否则「已添加」只回显在左栏，注意力在 Composer 时容易以为
- * 没生效。与左栏同读一份镜像（selection-store），删除入口以这里为准。
- *
- * 选中是「待发附件」：只随下一条消息的 prompt 带入一次，发送后宿主消费并广播
- * `selection-changed`（空 items），引用条与左栏标记随之一起消失。
- * 只在「当前会话」有选中时渲染；别的会话、没有选中都返回 null，不占位。
- * 选中不是对话消息：条目不进消息流（见 README §7.1）。
- */
-const react_1 = require("react");
-const format_1 = require("./format");
-const selection_store_1 = require("./selection-store");
-function SelectionDock(props) {
-    const mirror = (0, selection_store_1.useSelectionMirror)();
-    const [busy, setBusy] = (0, react_1.useState)(false);
-    const [note, setNote] = (0, react_1.useState)(null);
-    const sessionId = typeof props.session?.sessionId === 'string' ? props.session.sessionId : '';
-    const active = mirror.sessionId !== null && mirror.items.length > 0 && mirror.sessionId === sessionId;
-    /** 一次整体提交；成功后镜像由 store 更新，chip 随之增减，失败就地提示。 */
-    async function submit(items) {
-        const ownerSessionId = mirror.sessionId;
-        const surface = mirror.surface;
-        if (ownerSessionId === null || surface === null)
-            return;
-        setBusy(true);
-        try {
-            await (0, selection_store_1.saveSelection)(ownerSessionId, surface, items);
-            setNote(null);
-        }
-        catch (error) {
-            setNote(`没改成：${(0, format_1.messageOf)(error)}`);
-        }
-        finally {
-            setBusy(false);
-        }
-    }
-    if (!active)
-        return null;
-    return ((0, jsx_runtime_1.jsxs)("div", { className: "hw-dock", children: [(0, jsx_runtime_1.jsxs)("span", { className: "hw-chips-label", children: ["\u5DF2\u52A0\u5165\u5BF9\u8BDD \u00B7 ", mirror.items.length, " \u9879"] }), mirror.items.map((item) => ((0, jsx_runtime_1.jsxs)("span", { className: "hw-chip", title: item.id, children: [(0, jsx_runtime_1.jsx)("span", { children: item.label }), (0, jsx_runtime_1.jsx)("button", { type: "button", className: "hw-chip-x", title: "\u79FB\u51FA\u5BF9\u8BDD", disabled: busy, onClick: () => void submit(mirror.items.filter((other) => other.id !== item.id)), children: "\u00D7" })] }, item.id))), (0, jsx_runtime_1.jsx)("button", { type: "button", className: "hw-chip-clear", disabled: busy, onClick: () => void submit([]), children: "\u6E05\u7A7A" }), (0, jsx_runtime_1.jsx)("span", { className: "hw-dock-note", children: note ?? '随下一条消息带入 · 选中是指向，不是事实' })] }));
-}
-		},
-		"selection-store": function (module, exports, require) {
-"use strict";
-Object.defineProperty(exports, "__esModule", { value: true });
-exports.useSelectionMirror = useSelectionMirror;
-exports.applySelectionEvent = applySelectionEvent;
-exports.resetSelectionMirror = resetSelectionMirror;
-exports.saveSelection = saveSelection;
-/**
- * 会话选中的壳侧镜像：左栏 workspace 与 Composer 引用条共用一份。
- *
- * 为什么是模块级而不是 React state：两个组件注册在不同的插槽里，不在彼此的
- * React 树中，props 传不过去；而选中本身是「会话单份」的壳级状态。写入口
- * 只有四处：POST 成功、SSE `selection-changed`、宿主消费后广播的空事件
- * （随下一条消息带入一次即清除）、fiber 卸载时归零 —— 与框架侧
- * 「新选择整体覆盖旧选择」同口径。只做回显，不做恢复（刷新后镜像清空，
- * 框架那一份仍在或已被消费，两种情况界面都不补历史）。
- */
-const react_1 = require("react");
-/** 与 index.tsx 同源（示例壳固定前缀）；选中路由由框架注册。 */
-const API = '/agentic';
-const EMPTY = { sessionId: null, surface: null, items: [] };
-let mirror = EMPTY;
-const listeners = new Set();
-function publish(next) {
-    mirror = next;
-    for (const listener of listeners)
-        listener();
-}
-/** 订阅镜像：面板与引用条都用这个 hook，读到的是同一份。 */
-function useSelectionMirror() {
-    return (0, react_1.useSyncExternalStore)((listener) => {
-        listeners.add(listener);
-        return () => {
-            listeners.delete(listener);
-        };
-    }, () => mirror);
-}
-/** 收到 SSE `selection-changed`：照单更新镜像；条目不合法就当归零。 */
-function applySelectionEvent(event) {
-    publish({
-        sessionId: typeof event?.sessionId === 'string' ? event.sessionId : null,
-        surface: typeof event?.surface === 'string' ? event.surface : null,
-        items: Array.isArray(event?.items)
-            ? event.items
-                .filter((item) => typeof item?.id === 'string')
-                .map((item) => ({ id: item.id, label: typeof item.label === 'string' ? item.label : item.id }))
-            : [],
-    });
-}
-/** client fiber 卸载时归零：重新加载后不留上一条会话的 chips。 */
-function resetSelectionMirror() {
-    publish(EMPTY);
-}
-/**
- * 「添加到对话」的唯一提交口：POST 一次整体覆盖（空数组 = 清空）。
- * 成功后写镜像；失败把错误抛回调用方，由界面就地提示（不在这里吞掉）。
- */
-async function saveSelection(ownerSessionId, surface, items) {
-    if (ownerSessionId === '' || surface === '')
-        throw new Error('事件里没有会话或面，无法提交选中');
-    const response = await fetch(`${API}/selection`, {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ sessionId: ownerSessionId, surface, items }),
-    });
-    /** 响应体可能不是 JSON（栅栏 503 之类）：统一按「拿不到 ok」处理。 */
-    const body = await response.json().catch(() => null);
-    if (!response.ok || body?.ok !== true) {
-        throw new Error(typeof body?.message === 'string' ? body.message : `POST /agentic/selection 返回 ${response.status}`);
-    }
-    publish({
-        sessionId: ownerSessionId,
-        surface: typeof body.surface === 'string' ? body.surface : null,
-        items: Array.isArray(body.items) ? body.items : [],
-    });
-}
-		},
-		"session": function (module, exports, require) {
-"use strict";
-Object.defineProperty(exports, "__esModule", { value: true });
-exports.REFERENCE_SOURCE = void 0;
-exports.useSessionReference = useSessionReference;
-/**
- * 会话引用：retain / 换代 / 释放。
- *
- * 与 rmb-edl 仓库 app/agent/dsh/src/client/session.ts 同一套时序（示例复用同一份经验）：
- * - 换会话时把上一代引用先「退下来」，等新的一代提交之后的那次 effect 再释放；
- *   先 release 会让还挂在树上的旧 Provider 子树读到已释放的引用并抛错。
- * - 卸载时延迟一拍释放，避开 StrictMode 的重挂载窗口。
- */
-const react_1 = require("react");
-/** 本插件的引用来源；与 DSH 自带来源区分，便于排查引用泄漏。 */
-exports.REFERENCE_SOURCE = 'helloWorkspace';
-/**
- * 跟随会话 id 维护一个活引用。
- * @param ctx client context（apply 期间就位，之后同一对象不变，按值比较即可）
- * @param sessionId 当前要显示的会话；null 表示没有
- * @param onError 引用拿不到时的回调
- * @returns 可直接交给 `SessionProvider` 的引用
- */
-function useSessionReference(ctx, sessionId, onError) {
-    const [reference, setReference] = (0, react_1.useState)(null);
-    const live = (0, react_1.useRef)(null);
-    /** 本次提交刚退下来的引用，下一次提交后才释放。 */
-    const stepping = (0, react_1.useRef)([]);
-    /** 上一轮退下来、已经可以释放的引用。 */
-    const drainable = (0, react_1.useRef)([]);
-    (0, react_1.useEffect)(() => {
-        const client = ctx;
-        if (!client || sessionId === null) {
-            const previous = live.current;
-            live.current = null;
-            if (previous !== null)
-                stepping.current.push(previous);
-            setReference(null);
-            return;
-        }
-        let next;
-        try {
-            next = client.sessions.retain(sessionId, { source: exports.REFERENCE_SOURCE });
-        }
-        catch (error) {
-            onError(`会话 ${sessionId} 无法打开：${error instanceof Error ? error.message : String(error)}`);
-            setReference(null);
-            return;
-        }
-        const previous = live.current;
-        live.current = next;
-        setReference(next);
-        if (previous !== null)
-            stepping.current.push(previous);
-        if (client.sessions.list.getSnapshot().byId[sessionId] === undefined) {
-            // host 建的会话在客户端目录里可能还没有：拉一次，让原生历史与标题跟上
-            void client.sessions.refresh().catch(() => { });
-        }
-    }, [sessionId, ctx, onError]);
-    // 每次提交后释放上一轮退下来的引用：此时它的替代者（或 null）已经渲染完成。
-    (0, react_1.useEffect)(() => {
-        const ready = drainable.current.splice(0);
-        drainable.current = stepping.current;
-        stepping.current = [];
-        if (ready.length === 0)
-            return;
-        setTimeout(() => {
-            for (const ref of ready)
-                releaseQuietly(ref);
-        }, 0);
-    });
-    // 卸载：延迟一拍，避开 StrictMode 的重挂载窗口
-    (0, react_1.useEffect)(() => () => {
-        const final = live.current;
-        live.current = null;
-        if (final === null)
-            return;
-        setTimeout(() => releaseQuietly(final), 0);
-    }, []);
-    return reference;
-}
-function releaseQuietly(reference) {
-    try {
-        reference.release();
-    }
-    catch {
-        // 已经释放过：重复释放不是错误，也不需要惊动用户
-    }
-}
-		},
-		"views": function (module, exports, require) {
-"use strict";
-Object.defineProperty(exports, "__esModule", { value: true });
-exports.VIEW_STYLES = exports.VIEWS = void 0;
-exports.viewOf = viewOf;
-exports.UnknownView = UnknownView;
-const jsx_runtime_1 = require("react/jsx-runtime");
-/**
- * React 侧的 view 注册表：集成壳按 navigate 事件里的 `view` 名查表，面板里不再写 `if (view === ...)`。
- *
- * 为什么不与 `plugins/hello-world/view.mjs` 共享：DOM view 返回 `Element`，React 需要 `ReactNode`，
- * 两边各一份薄实现（技术边界，见 `design/agentic-ui/` 的插件化决策）。加一个页面时：
- *
- * - 面、目标与取数在插件目录（`plugins/<plugin>/`）;
- * - 两个静态壳在 `workspace/views.mjs` 加一行；
- * - 集成壳（这里）加一条 —— 面板、会话与事件接线都不改。
- *
- * 未知 view 画兜底卡片而不是留白：少装一个插件时，人要一眼看出「这个面没有实现」。
- */
-const react_1 = require("react");
-const format_1 = require("./format");
-/** 问候页：一个框一句话。内容全部来自事件，壳不知道「谁是张三」。 */
-const helloView = {
-    name: 'hello',
-    render(event) {
-        const params = event?.target?.params ?? {};
-        return ((0, jsx_runtime_1.jsxs)("div", { className: "hw-card", children: [(0, jsx_runtime_1.jsx)("strong", { children: String(params.message ?? '（这一面没有带内容）') }), (0, jsx_runtime_1.jsxs)("span", { children: [String(event?.surface ?? '—'), " \u00B7 \u4F1A\u8BDD ", (0, format_1.short)(String(event?.sessionId ?? '')), " \u00B7", ' ', typeof params.opens === 'number' ? `第 ${params.opens} 次打开` : '—', " \u00B7 ", (0, format_1.clockOf)(new Date().toISOString())] })] }));
-    },
-};
-/**
- * 行情页：左栏只有 360px，所以只放最要紧的四列（名称/代码、最新、涨跌、涨跌幅）；
- * 完整八列在独立壳的同一份 view 里。表里的每个字都来自事件，壳不自己取数、不自己算涨跌。
- */
-const quotesView = {
-    name: 'quotes',
-    render(event) {
-        const params = event?.target?.params ?? {};
-        const quotes = readQuotes(params.quotes);
-        const notes = [];
-        const unresolved = (0, format_1.readTextList)(params.unresolved);
-        const missing = (0, format_1.readTextList)(params.missing);
-        const skipped = (0, format_1.readTextList)(params.skipped);
-        if (unresolved.length > 0)
-            notes.push(`没认出来的标的：${unresolved.join('、')}`);
-        if (missing.length > 0)
-            notes.push(`接口没给数据的代码：${missing.join('、')}`);
-        if (skipped.length > 0)
-            notes.push(`一次最多查 8 个，没查：${skipped.join('、')}`);
-        const tradedAt = quotes.length > 0 ? quotes.at(0)?.tradedAt ?? null : null;
-        return ((0, jsx_runtime_1.jsxs)("div", { className: "hw-quotes", children: [(0, jsx_runtime_1.jsxs)("div", { className: "hw-quotes-head", children: [(0, jsx_runtime_1.jsx)("strong", { children: params.defaulted === true ? '行情快照 · 默认看板' : '行情快照' }), (0, jsx_runtime_1.jsxs)("span", { children: [String(params.source ?? '来源未知'), " \u00B7 \u884C\u60C5\u65F6\u70B9 ", tradedAt ?? '—', " \u00B7 \u8BFB\u53D6\u4E8E ", (0, format_1.clockOf)(String(params.asOf ?? ''))] })] }), (0, jsx_runtime_1.jsxs)("table", { children: [(0, jsx_runtime_1.jsx)("thead", { children: (0, jsx_runtime_1.jsxs)("tr", { children: [(0, jsx_runtime_1.jsx)("th", { children: "\u540D\u79F0 / \u4EE3\u7801" }), (0, jsx_runtime_1.jsx)("th", { children: "\u6700\u65B0" }), (0, jsx_runtime_1.jsx)("th", { children: "\u6DA8\u8DCC" }), (0, jsx_runtime_1.jsx)("th", { children: "\u6DA8\u8DCC\u5E45" })] }) }), (0, jsx_runtime_1.jsx)("tbody", { children: quotes.map((quote) => ((0, jsx_runtime_1.jsxs)("tr", { children: [(0, jsx_runtime_1.jsxs)("td", { children: [(0, jsx_runtime_1.jsx)("span", { className: "hw-name", children: quote.name }), (0, jsx_runtime_1.jsx)("span", { className: "hw-code", children: quote.symbol })] }), (0, jsx_runtime_1.jsx)("td", { className: (0, format_1.trendOf)(quote.change), children: (0, format_1.fixed)(quote.price) }), (0, jsx_runtime_1.jsx)("td", { className: (0, format_1.trendOf)(quote.change), children: (0, format_1.signed)(quote.change) }), (0, jsx_runtime_1.jsx)("td", { className: (0, format_1.trendOf)(quote.change), children: (0, format_1.signed)(quote.changePct, '%') })] }, quote.symbol))) })] }), notes.length === 0 ? null : (0, jsx_runtime_1.jsx)("p", { className: "hw-note", children: notes.join('；') }), (0, jsx_runtime_1.jsxs)("span", { children: [String(event?.surface ?? '—'), " \u00B7 \u4F1A\u8BDD ", (0, format_1.short)(String(event?.sessionId ?? '')), " \u00B7", ' ', (0, format_1.clockOf)(new Date().toISOString())] })] }));
-    },
-};
-/**
- * 文件浏览页：左栏窄，只放三列（名称、大小、修改时间）；目录带尾斜杠。
- * 清单、排序与过滤全由插件给出，这里只负责画。
- *
- * 「添加到对话」照 IDE 的 Add to Chat：先勾选（组件内状态，不发请求），再按按钮
- * 交给壳 POST `/agentic/selection`；已加入的条目在 Composer 上方的引用条
- * （`selection-dock.tsx`）里查看与移除，左栏只留行标记。
- * 选中是待发附件：只随下一条消息带入一次（框架的「界面选中」prompt 段），
- * 发送后即消费 —— 视图只调 `ctx.saveSelection`。
- */
-function FilesCard(props) {
-    const { event, ctx } = props;
-    const params = event?.target?.params ?? {};
-    const entries = readEntries(params.entries);
-    const ext = (0, format_1.readTextList)(params.ext);
-    const dirLabel = String(params.path ?? '.');
-    const rootPath = typeof params.rootPath === 'string' ? params.rootPath : '';
-    const spec = ctx?.surfaceSpec?.selection ?? null;
-    const max = typeof spec?.max === 'number' ? spec.max : 20;
-    const selectable = spec !== null && ctx?.saveSelection !== undefined;
-    const joined = ctx?.selected ?? [];
-    /** 文件相对路径 → 提交给框架的定位 id（模型据此读文件，不靠猜）。 */
-    const idOf = (rel) => (rootPath === '' ? rel : `${rootPath.replace(/\/+$/, '')}/${rel}`);
-    const joinedIds = (0, react_1.useMemo)(() => new Set(joined.map((item) => item.id)), [joined]);
-    const [picked, setPicked] = (0, react_1.useState)([]);
-    const [busy, setBusy] = (0, react_1.useState)(false);
-    const [note, setNote] = (0, react_1.useState)(null);
-    const parts = [`${entries.length} 项`];
-    if (params.truncated === true)
-        parts.push(`共 ${String(params.total ?? '?')} 项，只显示前 ${entries.length} 项`);
-    if (ext.length > 0)
-        parts.push(`只看 .${ext.join(' / .')}`);
-    /** 一次整体提交；成功后由壳更新 `ctx.selected`，本地勾选清空，失败就地提示。 */
-    async function submit(items) {
-        const save = ctx?.saveSelection;
-        if (save === undefined)
-            return;
-        setBusy(true);
-        try {
-            await save(items);
-            setPicked([]);
-            setNote(null);
-        }
-        catch (error) {
-            setNote(`没加上：${(0, format_1.messageOf)(error)}`);
-        }
-        finally {
-            setBusy(false);
-        }
-    }
-    function toggle(rel, checked) {
-        if (checked) {
-            if (picked.length >= max) {
-                setNote(`一次最多 ${max} 项，先移除几个再加`);
-                return;
-            }
-            setPicked((previous) => [...previous, rel]);
-        }
-        else {
-            setPicked((previous) => previous.filter((item) => item !== rel));
-        }
-    }
-    function addPicked() {
-        if (picked.length === 0)
-            return;
-        const merged = [...joined];
-        for (const rel of picked) {
-            const id = idOf(rel);
-            if (!merged.some((item) => item.id === id))
-                merged.push({ id, label: rel });
-        }
-        if (merged.length > max) {
-            setNote(`一次最多 ${max} 项，先移除几个再加`);
-            return;
-        }
-        void submit(merged);
-    }
-    return ((0, jsx_runtime_1.jsxs)("div", { className: "hw-files", children: [(0, jsx_runtime_1.jsxs)("div", { className: "hw-files-head", children: [(0, jsx_runtime_1.jsx)("strong", { children: dirLabel === '.' ? './' : `${dirLabel}/` }), (0, jsx_runtime_1.jsx)("span", { children: parts.join(' · ') })] }), entries.length === 0 ? ((0, jsx_runtime_1.jsx)("p", { className: "hw-note", children: "\u8FD9\u4E2A\u76EE\u5F55\u4E0B\u6CA1\u6709\u5339\u914D\u7684\u6761\u76EE" })) : ((0, jsx_runtime_1.jsxs)("table", { children: [(0, jsx_runtime_1.jsx)("thead", { children: (0, jsx_runtime_1.jsxs)("tr", { children: [selectable ? (0, jsx_runtime_1.jsx)("th", {}) : null, (0, jsx_runtime_1.jsx)("th", { children: "\u540D\u79F0" }), (0, jsx_runtime_1.jsx)("th", { children: "\u5927\u5C0F" }), (0, jsx_runtime_1.jsx)("th", { children: "\u4FEE\u6539\u65F6\u95F4" })] }) }), (0, jsx_runtime_1.jsx)("tbody", { children: entries.map((entry) => ((0, jsx_runtime_1.jsxs)("tr", { className: joinedIds.has(idOf(entry.rel)) ? 'hw-in-chat' : undefined, children: [selectable ? ((0, jsx_runtime_1.jsx)("td", { className: "hw-pick-cell", children: entry.kind === 'file' && entry.rel !== '' ? ((0, jsx_runtime_1.jsx)("input", { type: "checkbox", className: "hw-pick", checked: picked.includes(entry.rel), onChange: (change) => toggle(entry.rel, change.currentTarget.checked), title: `把 ${entry.rel} 添加到对话` })) : null })) : null, (0, jsx_runtime_1.jsx)("td", { className: entry.kind === 'dir' ? 'hw-dir' : undefined, children: entry.kind === 'dir' ? `${entry.name}/` : entry.name }), (0, jsx_runtime_1.jsx)("td", { className: "hw-dim", children: entry.kind === 'dir' ? '—' : (0, format_1.sizeOf)(entry.size) }), (0, jsx_runtime_1.jsx)("td", { className: "hw-dim", children: entry.kind === 'dir' ? '—' : (0, format_1.stampOf)(entry.modifiedAt) })] }, `${entry.kind}:${entry.rel}`))) })] })), selectable ? ((0, jsx_runtime_1.jsxs)("div", { className: "hw-actions", children: [(0, jsx_runtime_1.jsx)("button", { type: "button", className: "hw-add", disabled: busy || picked.length === 0, onClick: addPicked, children: picked.length === 0 ? '添加到对话' : `添加到对话（${picked.length}）` }), joined.length === 0 ? null : (0, jsx_runtime_1.jsxs)("span", { className: "hw-dim", children: ["\u5DF2\u52A0\u5165 ", joined.length, " \u9879 \u00B7 \u5728\u8F93\u5165\u6846\u4E0A\u65B9\u67E5\u770B/\u79FB\u9664"] })] })) : null, note === null ? null : (0, jsx_runtime_1.jsx)("p", { className: "hw-note", children: note }), (0, jsx_runtime_1.jsxs)("span", { children: [String(event?.surface ?? '—'), " \u00B7 \u4F1A\u8BDD ", (0, format_1.short)(String(event?.sessionId ?? '')), " \u00B7", ' ', (0, format_1.clockOf)(new Date().toISOString())] })] }));
-}
-const filesView = {
-    name: 'files',
-    render(event, ctx) {
-        return (0, jsx_runtime_1.jsx)(FilesCard, { event: event, ctx: ctx });
-    },
-};
-/** ↓ 加一个页面：加一条 */
-exports.VIEWS = [helloView, quotesView, filesView];
-/** 按事件里的 view 名取渲染函数；未知返回 null，由面板画兜底。 */
-function viewOf(event) {
-    const name = typeof event?.target?.view === 'string' ? event.target.view : '';
-    return exports.VIEWS.find((view) => view.name === name) ?? null;
-}
-/** 未知 view 的兜底：说清是哪个面、哪个 view，人要能分辨「没装插件」与「插件出错」。 */
-function UnknownView(props) {
-    return ((0, jsx_runtime_1.jsxs)("div", { className: "hw-unknown", children: [(0, jsx_runtime_1.jsx)("strong", { children: "\u8FD9\u4E2A\u9762\u6CA1\u6709\u5BF9\u5E94\u7684\u89C6\u56FE\u5B9E\u73B0" }), (0, jsx_runtime_1.jsxs)("span", { children: ["\u9762 ", String(props.event?.surface ?? '—'), " \u00B7 view ", String(props.event?.target?.view ?? '—')] }), (0, jsx_runtime_1.jsxs)("span", { children: ["\u4F1A\u8BDD ", (0, format_1.short)(String(props.event?.sessionId ?? ''))] })] }));
-}
-/** 事件里的 entries → 界面用的行；不认识的一律按文件、值收成 null。`rel` 是「添加到对话」的键。 */
-function readEntries(raw) {
-    if (!Array.isArray(raw))
-        return [];
-    return raw.map((item) => ({
-        name: String(item?.name ?? '—'),
-        kind: item?.kind === 'dir' ? 'dir' : 'file',
-        rel: typeof item?.rel === 'string' ? item.rel : '',
-        size: (0, format_1.numberOrNull)(item?.size),
-        modifiedAt: typeof item?.modifiedAt === 'string' ? item.modifiedAt : null,
-    }));
-}
-/** 事件里的 quotes → 界面用的行；任何不是有限数字的字段都收成 null。 */
-function readQuotes(raw) {
-    if (!Array.isArray(raw))
-        return [];
-    return raw.map((item) => ({
-        symbol: String(item?.symbol ?? ''),
-        name: String(item?.name ?? '—'),
-        price: (0, format_1.numberOrNull)(item?.price),
-        change: (0, format_1.numberOrNull)(item?.change),
-        changePct: (0, format_1.numberOrNull)(item?.changePct),
-        tradedAt: typeof item?.tradedAt === 'string' ? item.tradedAt : null,
-    }));
-}
-/**
- * 页面样式：与 `workspace/render/views.mjs` 的 VIEW_STYLES 同一套视觉，
- * 但类名带 `hw-` 前缀（集成壳左栏），注入与否都只影响自己的面板。
- */
-exports.VIEW_STYLES = `
-.hw-card { display: flex; flex-direction: column; gap: 6px; padding: 18px 16px; border: 1px solid #bfe3d2; border-radius: 10px; background: #fafdfb; }
-.hw-card strong { font-size: 22px; line-height: 1.3; letter-spacing: -0.5px; }
-.hw-card span { font-size: 11px; color: #6b7684; }
-.hw-quotes { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid #bfe3d2; border-radius: 10px; background: #fafdfb; }
-.hw-quotes-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 11px; color: #6b7684; }
-.hw-quotes-head strong { font-size: 13px; color: #1b232c; }
-.hw-quotes table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-.hw-quotes th, .hw-quotes td { padding: 6px 6px; text-align: right; white-space: nowrap; border-bottom: 1px solid #edf0f3; }
-.hw-quotes th { font-size: 10px; font-weight: 500; color: #6b7684; }
-.hw-quotes th:first-child, .hw-quotes td:first-child { text-align: left; }
-.hw-quotes tbody tr:last-child td { border-bottom: none; }
-.hw-quotes .hw-name { font-weight: 600; color: #111827; }
-.hw-quotes .hw-code { margin-left: 5px; font-size: 10px; color: #6b7684; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-/* A 股习惯：红涨绿跌 */
-.hw-up { color: #c0392b; }
-.hw-down { color: #0f7b4f; }
-.hw-flat { color: #6b7684; }
-.hw-note { margin: 0; font-size: 11px; color: #9a5b00; }
-.hw-files { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid #bfe3d2; border-radius: 10px; background: #fafdfb; }
-.hw-files-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 11px; color: #6b7684; }
-.hw-files-head strong { font-size: 13px; color: #1b232c; }
-.hw-files table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-.hw-files th, .hw-files td { padding: 6px 6px; text-align: right; white-space: nowrap; border-bottom: 1px solid #edf0f3; }
-.hw-files th { font-size: 10px; font-weight: 500; color: #6b7684; }
-.hw-files th:first-child, .hw-files td:first-child { text-align: left; }
-.hw-files tbody tr:last-child td { border-bottom: none; }
-.hw-files .hw-dir { font-weight: 600; color: #111827; }
-.hw-files .hw-dim { font-size: 11px; color: #6b7684; }
-.hw-files > span { font-size: 11px; color: #6b7684; }
-/* 界面选中：勾选列、已加入标记、操作区、Composer 引用条 —— 与独立壳同一套 chip 视觉 */
-.hw-files .hw-pick-cell { width: 20px; padding-right: 0; }
-.hw-files .hw-pick { margin: 0; cursor: pointer; accent-color: #0f7b4f; }
-.hw-files tr.hw-in-chat td { background: #f0f9f4; }
-.hw-actions { display: flex; align-items: center; gap: 8px; }
-.hw-add { padding: 5px 12px; border: 1px solid #0f7b4f; border-radius: 7px; background: #0f7b4f; color: #fff; font-size: 12px; cursor: pointer; }
-.hw-add:hover:not(:disabled) { background: #0c6843; }
-.hw-add:disabled { border-color: #d5dae1; background: #edf0f3; color: #9aa4b0; cursor: not-allowed; }
-.hw-chips-label { font-size: 10px; color: #6b7684; }
-.hw-chip { display: inline-flex; align-items: center; gap: 2px; padding: 2px 4px 2px 8px; border: 1px solid #bfe3d2; border-radius: 999px; background: #f0f9f4; font-size: 11px; }
-.hw-chip-x { padding: 0 4px; border: none; background: none; color: #6b7684; font-size: 12px; line-height: 1; cursor: pointer; }
-.hw-chip-x:hover:not(:disabled) { color: #b3261e; }
-.hw-chip-clear { padding: 2px 8px; border: 1px solid #d5dae1; border-radius: 999px; background: #fff; color: #6b7684; font-size: 10px; cursor: pointer; }
-.hw-chip-x:disabled, .hw-chip-clear:disabled { opacity: 0.5; cursor: not-allowed; }
-.hw-unknown { display: flex; flex-direction: column; gap: 6px; padding: 16px; border: 1px dashed #d5dae1; border-radius: 10px; background: #fff; color: #6b7684; font-size: 11px; }
-.hw-unknown strong { font-size: 13px; color: #9a5b00; }
-`;
-		},
-		};
-		var __cache = {};
-		function __require(id) {
-			var key = id.replace(/^\.\//, "").replace(/\.js$/, "");
-			if (!Object.prototype.hasOwnProperty.call(__modules, key)) return require(id);
-			if (!Object.prototype.hasOwnProperty.call(__cache, key)) {
-				var module = { exports: {} };
-				__cache[key] = module;
-				__modules[key](module, module.exports, __require);
-			}
-			return __cache[key].exports;
-		}
-		__require("index");
-		return __cache["index"].exports;
-	}
-});
+
+    return module.exports
+  }
+})

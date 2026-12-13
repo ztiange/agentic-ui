@@ -3,19 +3,31 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Agentic UI：界面登记与派生、宿主端口、领域适配器、线协议 v2 与不变量检查器，附可运行 demo",
+  "description": "Agentic UI：界面登记与派生、宿主端口、领域适配器、线协议 v3 与不变量检查器，附可运行 demo",
   "exports": {
-    ".": "./src/index.mjs",
-    "./testing": "./src/testing/host.mjs"
+    ".": "./src/index.ts",
+    "./client": "./src/client.ts",
+    "./schema": "./src/schema.ts",
+    "./testing": "./src/testing/host.ts"
+  },
+  "engines": {
+    "node": ">=22.18"
   },
   "scripts": {
-    "test": "node --test 'test/*.test.mjs'",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
-    "demo": "node workspace/run.mjs",
-    "demo:tickets": "node test/fixtures/tickets/run.mjs"
+    "test": "node --test 'test/*.test.ts'",
+    "build": "node workspace/build.ts",
+    "typecheck": "npm run build && tsc -p tsconfig.json --noEmit",
+    "demo": "node workspace/run.ts",
+    "demo:dsh": "dsh --profile agentic-ui --host 127.0.0.1 --port 3083",
+    "demo:tickets": "node test/fixtures/tickets/run.ts"
   },
   "devDependencies": {
     "@types/node": "22.20.7",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "esbuild": "0.28.1",
+    "react": "19.2.7",
+    "react-dom": "19.2.7",
     "typescript": "5.7.2"
   }
 }

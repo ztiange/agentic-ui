@@ -5,59 +5,19 @@
  * 加一个页面的全部动作：插件包里提供一个 `{ name, render }`，在组合根把它放进表里。
  * 壳里不该再出现 `if (view === 'xxx')` —— 那正是这次重构要消掉的东西。
  *
- * 渲染函数是纯函数式的：拿事件、返回一个元素，不持有状态、不自己取数。
+ * DOM 视图返回元素，React 视图另提供更新上下文和卸载方法。取数由服务端完成。
  * 未知 view 画一张兜底卡片而不是留白：少装一个插件时，人要一眼看出「这个面没有实现」。
  */
 import { clockOf, short } from './format.mjs'
 
-/**
- * 共享样式：两个静态壳与集成宿主注入同一份，页面在两处才长得一样。
- * A 股习惯：红涨绿跌。所有外部字符串一律按文本节点写入，不拼 HTML。
- */
 export const VIEW_STYLES = `
-.agentic-card { display: flex; flex-direction: column; gap: 6px; padding: 18px 16px; border: 1px solid #bfe3d2; border-radius: 10px; background: #fafdfb; }
-.agentic-card strong { font-size: 22px; line-height: 1.3; letter-spacing: -0.5px; }
-.agentic-card .agentic-meta { font-size: 11px; color: #6b7684; }
-.agentic-quotes { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid #bfe3d2; border-radius: 10px; background: #fafdfb; }
-.agentic-quotes-head, .agentic-files-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 11px; color: #6b7684; }
-.agentic-quotes-head strong, .agentic-files-head strong { font-size: 13px; color: #1b232c; }
-.agentic-quotes table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-.agentic-quotes th, .agentic-quotes td { padding: 6px; text-align: right; white-space: nowrap; border-bottom: 1px solid #edf0f3; }
-.agentic-quotes th { font-size: 10px; font-weight: 500; color: #6b7684; }
-.agentic-quotes th:first-child, .agentic-quotes td:first-child { text-align: left; }
-.agentic-quotes tbody tr:last-child td { border-bottom: none; }
-.agentic-quotes .agentic-name { font-weight: 600; color: #111827; }
-.agentic-quotes .agentic-code { margin-left: 5px; font-size: 10px; color: #6b7684; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-.agentic-quotes .up { color: #c0392b; }
-.agentic-quotes .down { color: #0f7b4f; }
-.agentic-quotes .flat { color: #6b7684; }
-.agentic-files { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid #bfe3d2; border-radius: 10px; background: #fafdfb; }
-.agentic-files table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-.agentic-files th, .agentic-files td { padding: 6px; text-align: right; white-space: nowrap; border-bottom: 1px solid #edf0f3; }
-.agentic-files th { font-size: 10px; font-weight: 500; color: #6b7684; }
-.agentic-files th:first-child, .agentic-files td:first-child { text-align: left; }
-.agentic-files tbody tr:last-child td { border-bottom: none; }
-.agentic-files .agentic-dir { color: #1b232c; font-weight: 600; }
-.agentic-files .agentic-size { font-size: 11px; color: #6b7684; }
-.agentic-files .agentic-pick-cell { width: 22px; padding-right: 0; }
-.agentic-files .agentic-pick { margin: 0; cursor: pointer; accent-color: #0f7b4f; }
-.agentic-files tr.agentic-in-chat td { background: #f0f9f4; }
-.agentic-actions { display: flex; align-items: center; gap: 8px; }
-.agentic-add { padding: 4px 12px; border: 1px solid #0f7b4f; border-radius: 6px; background: #0f7b4f; color: #fff; font-size: 12px; cursor: pointer; }
-.agentic-add:disabled { border-color: #cbd5dd; background: #eef1f4; color: #9aa4b0; cursor: default; }
-.agentic-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.agentic-chips-label { font-size: 10px; color: #6b7684; }
-.agentic-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 2px 2px 8px; border: 1px solid #bfe3d2; border-radius: 999px; background: #f0f9f4; font-size: 11px; color: #0f5c3e; }
-.agentic-chip-x { padding: 0 4px; border: 0; background: transparent; color: #6b7684; font-size: 13px; line-height: 1.2; cursor: pointer; }
-.agentic-chip-clear { padding: 0; border: 0; background: transparent; color: #9a5b00; font-size: 11px; text-decoration: underline; cursor: pointer; }
-.agentic-note { margin: 0; font-size: 11px; color: #9a5b00; }
-.agentic-meta { font-size: 11px; color: #6b7684; }
 .agentic-unknown { display: flex; flex-direction: column; gap: 6px; padding: 16px; border: 1px dashed #d5dae1; border-radius: 10px; background: #fff; color: #6b7684; }
+.agentic-unknown span { white-space: pre-line; }
 .agentic-unknown strong { font-size: 13px; color: #9a5b00; }
 `
 
 /**
- * @typedef {(event: Record<string, any>, ctx?: Record<string, any>) => Element} ViewRender
+ * @typedef {(event: Record<string, any>, ctx?: Record<string, any>) => (Element | { node: Element, dispose: () => void, update: (ctx: Record<string, any>) => void })} ViewRender
  * @typedef {{ name: string, render: ViewRender }} View
  */
 
@@ -69,6 +29,17 @@ export const VIEW_STYLES = `
 export function createViewRegistry(views) {
   /** @type {Map<string, View>} */
   const map = new Map()
+  /** @type {WeakMap<Element, () => void>} */
+  const disposers = new WeakMap()
+  /** @type {WeakMap<Element, (ctx: Record<string, any>) => void>} */
+  const updates = new WeakMap()
+  /** @param {Element} container */
+  function clear(container) {
+    disposers.get(container)?.()
+    disposers.delete(container)
+    updates.delete(container)
+    container.replaceChildren()
+  }
   for (const view of views) {
     if (view === null || typeof view !== 'object' || typeof view.name !== 'string' || view.name === '') {
       throw new TypeError('view 必须是 { name, render }')
@@ -80,6 +51,9 @@ export function createViewRegistry(views) {
   return {
     /** 已注册的 view 名，诊断用。 */
     names: () => [...map.keys()],
+    clear,
+    /** @param {Element} container @param {Record<string, any>} ctx */
+    update(container, ctx) { updates.get(container)?.(ctx) },
     /**
      * 把事件渲染进容器。返回实际命中的 view 名；未知时返回 null 并画出兜底卡片。
      *
@@ -94,7 +68,17 @@ export function createViewRegistry(views) {
       const target = event?.target ?? {}
       const name = typeof target.view === 'string' ? target.view : ''
       const view = map.get(name)
-      container.replaceChildren(view === undefined ? unknownCard(event) : view.render(event, ctx))
+      clear(container)
+      const result = view === undefined ? unknownCard(event) : view.render(event, ctx)
+      if ('node' in result) {
+        container.replaceChildren(result.node)
+        disposers.set(container, result.dispose)
+        updates.set(container, result.update)
+      } else {
+        container.replaceChildren(result)
+        // 旧 DOM 视图只在首次渲染时读取选中项，消费或移除后也要同步。
+        if (event.surfaceSpec?.selection) updates.set(container, next => this.render(container, event, next))
+      }
       return view === undefined ? null : name
     },
   }
@@ -123,6 +107,10 @@ export function el(tag, className, text) {
 function unknownCard(event) {
   const target = event?.target ?? {}
   const card = el('div', 'agentic-unknown')
+  if (typeof target.params?.summary === 'string') {
+    card.append(el('strong', '', '视图不可用，已显示文字摘要'), el('span', '', target.params.summary))
+    return card
+  }
   card.append(
     el('strong', '', '这个面没有对应的视图实现'),
     el('span', '', `面 ${String(event?.surface ?? '—')} · view ${String(target.view ?? '—')}`),

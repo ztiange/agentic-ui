@@ -1,13 +1,4 @@
-/**
- * 会话选中的壳侧镜像：左栏 workspace 与 Composer 引用条共用一份。
- *
- * 为什么是模块级而不是 React state：两个组件注册在不同的插槽里，不在彼此的
- * React 树中，props 传不过去；而选中本身是「会话单份」的壳级状态。写入口
- * 只有四处：POST 成功、SSE `selection-changed`、宿主消费后广播的空事件
- * （随下一条消息带入一次即清除）、fiber 卸载时归零 —— 与框架侧
- * 「新选择整体覆盖旧选择」同口径。只做回显，不做恢复（刷新后镜像清空，
- * 框架那一份仍在或已被消费，两种情况界面都不补历史）。
- */
+// 侧栏和会话输入框共享一个镜像。切换时立即清空，连接后再从宿主读取本会话的待发引用。
 import { useSyncExternalStore } from 'react'
 
 export interface SelectionItem {
@@ -28,9 +19,11 @@ const API = '/agentic'
 const EMPTY: SelectionMirror = { sessionId: null, surface: null, items: [] }
 
 let mirror: SelectionMirror = EMPTY
+let revision = 0
 const listeners = new Set<() => void>()
 
 function publish(next: SelectionMirror): void {
+  revision += 1
   mirror = next
   for (const listener of listeners) listener()
 }
@@ -61,6 +54,16 @@ export function applySelectionEvent(event: any): void {
   })
 }
 
+// SSE 或用户操作比快照响应更新时，不能用旧快照覆盖当前选择。
+export async function restoreSelection(sessionId: string) {
+  const before = revision
+  const response = await fetch('/agentic-workspace/selection?sessionId=' + encodeURIComponent(sessionId))
+  const body = await response.json()
+  if (before !== revision) return
+  if (!response.ok || !body.ok || body.sessionId !== sessionId) throw new Error('待发引用读取失败')
+  applySelectionEvent({ ...body.selection, sessionId })
+}
+
 /** client fiber 卸载时归零：重新加载后不留上一条会话的 chips。 */
 export function resetSelectionMirror(): void {
   publish(EMPTY)
@@ -76,14 +79,17 @@ export async function saveSelection(
   items: SelectionItem[],
 ): Promise<void> {
   if (ownerSessionId === '' || surface === '') throw new Error('事件里没有会话或面，无法提交选中')
+  const before = revision
   const response = await fetch(`${API}/selection`, {
     method: 'POST',
     credentials: 'same-origin',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', 'x-agentic-protocol': '3' },
     body: JSON.stringify({ sessionId: ownerSessionId, surface, items }),
   })
   /** 响应体可能不是 JSON（栅栏 503 之类）：统一按「拿不到 ok」处理。 */
   const body: any = await response.json().catch(() => null)
+  // SSE、会话切换或组件卸载已推进镜像，丢弃迟到的 HTTP 响应。
+  if (before !== revision) return
   if (!response.ok || body?.ok !== true) {
     throw new Error(typeof body?.message === 'string' ? body.message : `POST /agentic/selection 返回 ${response.status}`)
   }

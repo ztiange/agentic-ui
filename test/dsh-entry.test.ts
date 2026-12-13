@@ -1,0 +1,110 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+
+test('DSH 服务端入口可由 Node 加载并导出插件', async () => {
+  // 按运行时路径加载，DSH 子工程继续使用自己的类型检查配置。
+  const entry = new URL('../workspace/dsh/index.js', import.meta.url)
+  const plugin = await import(entry.href)
+  assert.equal(plugin.name, 'agenticui-workspace')
+  assert.equal(typeof plugin.apply, 'function')
+})
+
+test('DSH 只给服务端创建的演示 Agent 安装工具、限制和提示段', async () => {
+  const plugin = await import(new URL('../workspace/dsh/index.js', import.meta.url).href)
+  const routes = new Map<string, Function>()
+  const listeners = new Map<string, Function>()
+  const disposers: Function[] = []
+  const tools: string[] = []
+  const prompts: string[] = []
+  const restrictions: string[][] = []
+  const agentCreated = (id: string) => listeners.get('agent/created')!({
+    agent: { session: { id }, ctx: {
+      effect: (install: Function) => install(),
+      tools: {
+        register: (spec: { name: string }) => tools.push(spec.name),
+        restrict: ({ allow }: { allow: string[] }) => restrictions.push(allow),
+      },
+      systemPrompt: { section: (spec: { name: string }) => prompts.push(spec.name) },
+    } },
+  })
+  let attempts = 0
+  plugin.apply({
+    logger: () => ({}),
+    connection: { requestRejection: (req: { trusted: boolean }) => req.trusted ? undefined : 403 },
+    webServer: {
+      register({ path, handler }: { path: string, handler: Function }) {
+        routes.set(path, handler)
+        return () => routes.delete(path)
+      },
+    },
+    sessionController: {
+      async create({ sessionId }: { sessionId: string }) {
+        if (++attempts === 1) throw new Error('暂时不可用')
+        agentCreated(sessionId)
+        return { sessionId }
+      },
+    },
+    effect(install: Function) {
+      const dispose = install()
+      if (typeof dispose === 'function') disposers.push(dispose)
+      return dispose
+    },
+    on: (event: string, handler: Function) => listeners.set(event, handler),
+  })
+  await new Promise(resolve => setImmediate(resolve))
+  agentCreated('ordinary')
+  assert.equal(tools.length + prompts.length + restrictions.length, 0)
+  const path = '/agentic-workspace/session'
+  async function enroll(trusted = true, method = 'POST', query = '') {
+    let status = 0
+    let sessionId: string | undefined
+    await routes.get(path)!({ url: path + query, method, trusted }, {
+      writeHead(code: number) { status = code },
+      end(data: string) { sessionId = JSON.parse(data).sessionId },
+    })
+    return { status, sessionId }
+  }
+  assert.equal((await enroll(false)).status, 403)
+  assert.equal((await enroll(true, 'GET')).status, 405)
+  assert.equal(attempts, 0)
+  assert.equal((await enroll()).status, 503)
+  const [one, two] = await Promise.all([enroll(), enroll()])
+  assert.equal(one.status, 200)
+  assert.ok(one.sessionId)
+  assert.deepEqual(two, one)
+  assert.deepEqual(await enroll(), one)
+  assert.equal(attempts, 2)
+  agentCreated('another')
+  const { createDemoDomain } = await import('../workspace/compose.ts')
+  const { createAgenticUI } = await import('../src/index.ts')
+  const { createTestHostPort } = await import('../src/testing/host.ts')
+  const expected = createAgenticUI({ ...createDemoDomain(), host: createTestHostPort() })
+  assert.deepEqual(tools, expected.toolSpecs().map(spec => spec.name))
+  assert.ok(tools.includes('greet_ui_hello_person'))
+  assert.deepEqual(prompts, ['greet:surfaces', 'greet:selection-context'])
+  assert.equal(restrictions.length, 1)
+  assert.equal((await enroll(true, 'POST', '?mode=unknown')).status, 400)
+  const before = tools.length
+  const text = () => enroll(true, 'POST', '?mode=text')
+  const [second, same] = await Promise.all([text(), text()])
+  assert.equal(second.status, 200)
+  assert.notEqual(second.sessionId, one.sessionId)
+  assert.deepEqual(second, same)
+  assert.deepEqual(await enroll(true, 'POST', '?mode=visual'), one)
+  assert.equal(attempts, 3)
+  assert.deepEqual(tools.slice(before), ['weather_query'])
+  assert.equal(restrictions.length, 2)
+  const snapshot = '/agentic-workspace/selection'
+  function read(id: string, trusted = true) {
+    let status = 0
+    routes.get(snapshot)!({ url: snapshot + '?sessionId=' + id, method: 'GET', trusted }, {
+      writeHead(code: number) { status = code }, end() {},
+    })
+    return status
+  }
+  assert.equal(read(one.sessionId), 200)
+  assert.equal(read(one.sessionId, false), 403)
+  assert.equal(read('ordinary'), 403)
+  for (const dispose of disposers.reverse()) dispose()
+  assert.equal(routes.size, 0)
+})

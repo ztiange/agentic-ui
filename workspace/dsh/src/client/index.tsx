@@ -12,13 +12,12 @@
  * 面板内部左栏自绘 workspace，右栏把 DSH 原生会话（SessionProvider + conversation.content）
  * 嵌进来 —— 与 rmb-edl 仓库 `app/agent/dsh` 的工作台同形，只是这里是示例。
  *
- * 演示会话：DSH 不向外暴露「当前选中会话」，所以这里自己确保一条——
- * `sessionStorage` 记住 id，刷新复用；打不开就新建一条，不让右栏空着。
+ * 宿主为图形和文字两种模式分别创建会话，浏览器不能指定外部会话。
  *
  * 本文件只依赖平台模块表里的 react；所有 `@deepseek-ai/*` 都是 `import type`，
  * 编译期擦除，运行时不需要它们出现在模块表里。
  */
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Component, useCallback, useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-session-controller/client'
@@ -29,10 +28,10 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type {} from '@deepseek-ai/dsh-client-ui-slots'
 import { messageOf, short } from './format'
-import { UnknownView, VIEWS, VIEW_STYLES, viewOf } from './views'
+import { UnknownView, VIEW_STYLES, viewOf } from './views'
 import type { SelectionContext } from './views'
 import { SelectionDock } from './selection-dock'
-import { applySelectionEvent, resetSelectionMirror, saveSelection, useSelectionMirror } from './selection-store'
+import { applySelectionEvent, resetSelectionMirror, restoreSelection, saveSelection, useSelectionMirror } from './selection-store'
 import { useSessionReference, type SessionRef } from './session'
 
 export const name = 'agenticui-workspace'
@@ -41,8 +40,7 @@ export const inject = ['slots', 'layout', 'sessions']
 /** 自有主面板的身份；`ctx.layout.selectPanel` 用它把中央区换成这个面板。 */
 const PANEL_ID = 'agenticui-workspace' as MainPanelId
 const API = '/agentic'
-/** 演示会话 id 的暂存键：刷新复用，不让每次打开都新建一条。 */
-const SESSION_KEY = 'agenticui-workspace.session'
+const VERSION = 3
 const CSS_TAG = 'dsh-agenticui-workspace'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
@@ -71,7 +69,6 @@ interface Handshake {
   version: number | null
   namespace: string | null
   surfaces: number
-  workspace: string | null
 }
 
 /** apply 期间挂上的实例，供面板取用（单页单实例）。 */
@@ -82,6 +79,9 @@ const SHELL_STYLES = `
 .hw-frame { display: flex; height: 100%; min-height: 0; background: #f7f8f9; color: #1b232c; font: 13px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; }
 .hw-left { width: 360px; flex: 0 0 auto; display: flex; flex-direction: column; gap: 12px; padding: 16px; overflow: auto; border-right: 1px solid #e3e7ec; background: #fbfcfd; }
 .hw-brand { display: flex; flex-direction: column; gap: 2px; }
+.hw-tabs {display:flex;gap:4px;background:#e9eef6;padding:4px;border-radius:10px}
+.hw-tabs button {flex:1;cursor:pointer;border:0;border-radius:7px;background:transparent;color:#536580;font:inherit;padding:6px}
+.hw-tabs button[aria-pressed=true] {background:white;color:#204fbc;box-shadow:0 1px 4px #162b5215}
 .hw-brand strong { font-size: 14px; }
 .hw-brand span { font-size: 11px; color: #6b7684; }
 .hw-idle { display: flex; flex-direction: column; gap: 6px; padding: 18px 16px; border: 1px dashed #e3e7ec; border-radius: 10px; background: #fff; }
@@ -103,19 +103,28 @@ const SHELL_STYLES = `
  * @param props 框架注入的会话座位与工厂渲染能力
  */
 function WorkspacePanel(props: WorkspaceProps): ReactNode {
+  const [mode, setMode] = useState<'visual' | 'text'>('visual')
+  // 同步卸载旧面板，包括原生会话 Provider、订阅和插件组件的局部状态。
+  return <SessionPanel key={mode} {...props} mode={mode} setMode={setMode} />
+}
+
+function SessionPanel(props: WorkspaceProps & {
+  mode: 'visual' | 'text'
+  setMode: (mode: 'visual' | 'text') => void
+}): ReactNode {
+  const { mode } = props
   const [handshake, setHandshake] = useState<Handshake | null>(null)
   const [sessionId, setSessionId] = useState<string | null>(null)
   const [sessionNote, setSessionNote] = useState<string | null>(null)
   /** 最近一条 navigate 事件：页面由 `views.tsx` 按 view 名画，面板不认具体页面。 */
-  const [navigate, setNavigate] = useState<any | null>(null)
+  const [navigation, setNavigate] = useState<any | null>(null)
   /**
    * 会话单份选中：与 Composer 引用条同读一份壳级镜像（selection-store）。
-   * 刷新后镜像清空；宿主那一份随下一条 prompt 消费后广播空事件，两边同步消失。
+   * 从宿主读取当前会话快照，随下一条提示词消费。
    */
   const selection = useSelectionMirror()
   const [log, setLog] = useState<string[]>([])
-  /** 演示会话失效只重试一次：避免「打不开 → 新建 → 又打不开」无限循环。 */
-  const retried = useRef(false)
+  const navigate = navigation?.sessionId === sessionId ? navigation : null
 
   const addLog = useCallback((line: string) => {
     setLog((previous) => [line, ...previous].slice(0, 6))
@@ -123,7 +132,7 @@ function WorkspacePanel(props: WorkspaceProps): ReactNode {
   const noteSession = useCallback((message: string) => setSessionNote(message), [])
   const reference = useSessionReference(clientCtx, sessionId, noteSession)
 
-  // 1. 握手，并确保有一条可用的演示会话（刷新复用，失效重建）
+  // 1. 握手，向宿主申请当前模式对应的演示会话。
   useEffect(() => {
     let cancelled = false
     void (async () => {
@@ -133,59 +142,42 @@ function WorkspacePanel(props: WorkspaceProps): ReactNode {
         const status = await response.json().catch(() => null)
         if (cancelled) return
         const next: Handshake = {
-          ok: status?.ok === true,
+          ok: status?.ok === true && status.protocolVersion === VERSION,
           version: typeof status?.protocolVersion === 'number' ? status.protocolVersion : null,
           namespace: typeof status?.namespace === 'string' ? status.namespace : null,
           surfaces: typeof status?.surfaceCount === 'number' ? status.surfaceCount : 0,
-          workspace: typeof status?.workspace?.path === 'string' ? status.workspace.path : null,
         }
         setHandshake(next)
         if (!next.ok) {
-          addLog('握手失败：/agentic 没挂上，或这一页没通过栅栏')
+          setSessionNote('无法连接工作台，请检查服务并确认两端使用协议 v3')
           return
         }
         addLog(`握手成功：协议 v${next.version} · ${next.namespace} · ${next.surfaces} 个面`)
-        const stored = window.sessionStorage.getItem(SESSION_KEY)
-        if (stored !== null) {
-          setSessionId(stored)
-          addLog(`复用演示会话 ${short(stored)}`)
-          return
-        }
-        addLog('准备演示会话：等 host 的会话服务就绪')
-        const created = await createSession(next.workspace)
+        const created = await createSession(mode)
         if (cancelled) return
         setSessionId(created)
-        addLog(`新建演示会话 ${short(created)}`)
+        addLog(`演示会话 ${short(created)}`)
       } catch (error) {
-        if (!cancelled) addLog(`握手中断：${messageOf(error)}`)
+        if (!cancelled) setSessionNote(`工作台连接失败：${messageOf(error)}`)
       }
     })()
     return () => {
       cancelled = true
     }
-  }, [addLog])
+  }, [addLog, mode])
 
-  // 2. 记下的会话打不开（例如 DSH 重启后 id 失效）：清掉暂存，重建一条
+  // 2. 会话切换时同时释放连接、旧导航和待发引用。
   useEffect(() => {
-    if (sessionId === null || reference !== null || sessionNote === null || retried.current) return
-    retried.current = true
-    window.sessionStorage.removeItem(SESSION_KEY)
-    void (async () => {
-      try {
-        const created = await createSession(handshake?.workspace ?? null)
-        setSessionNote(null)
-        setSessionId(created)
-        addLog(`原会话打不开，已新建 ${short(created)}`)
-      } catch (error) {
-        setSessionNote(`新建会话失败：${messageOf(error)}`)
-      }
-    })()
-  }, [sessionId, reference, sessionNote, handshake, addLog])
-
-  // 3. 订阅事件流：navigate 到了就交给 view 注册表，然后回执
-  useEffect(() => {
-    const source = new EventSource(`${API}/events`)
-    source.onopen = () => addLog('事件流已连（SSE）')
+    if (sessionId === null) return
+    let active = true
+    const source = new EventSource(`${API}/events?protocol=${VERSION}&sessionId=${encodeURIComponent(sessionId)}`)
+    source.onopen = () => {
+      if (!active) return
+      addLog('事件流已连（SSE）')
+      void restoreSelection(sessionId).catch(error => {
+        if (active) addLog(messageOf(error))
+      })
+    }
     source.onmessage = (message: MessageEvent<string>) => {
       /** @type {any} */
       let event: any
@@ -194,7 +186,8 @@ function WorkspacePanel(props: WorkspaceProps): ReactNode {
       } catch {
         return
       }
-      if (event?.kind === 'selection-changed') {
+      if (!active || event?.sessionId !== sessionId) return
+      if (event.kind === 'selection-changed') {
         // 选中是会话级状态：POST 与 SSE 都写同一份壳级镜像，左栏与 Composer 引用条随之更新
         applySelectionEvent(event)
         addLog(
@@ -204,22 +197,22 @@ function WorkspacePanel(props: WorkspaceProps): ReactNode {
       }
       if (event?.kind !== 'navigate') return
       setNavigate(event)
-      const view = typeof event.target?.view === 'string' ? event.target.view : null
-      addLog(
-        `navigate ${String(event.surface ?? '—')} ← ${short(String(event.sessionId ?? ''))} → ${
-          view === null ? '（没有声明 view）' : viewOf(event) === null ? `${view}（没有实现）` : `已画出 ${view}`
-        }`,
-      )
-      void acknowledge(String(event.commandId ?? ''))
+      addLog(`收到导航 ${String(event.surface)}`)
     }
-    source.onerror = () => addLog('事件流断开，浏览器会自动重连')
-    return () => source.close()
-  }, [addLog])
+    source.onerror = () => {
+      if (source.readyState === EventSource.CLOSED) setSessionNote('会话不可用，请刷新工作台')
+      else addLog('事件流断开，浏览器会自动重连')
+    }
+    return () => {
+      active = false
+      source.close()
+      resetSelectionMirror()
+    }
+  }, [addLog, sessionId])
 
   const Provider = props.SessionProvider
   const renderFactory = props.renderFactorySlot
   const sessionReady = Provider !== undefined && renderFactory !== undefined && reference !== null
-  const matched = navigate === null ? null : viewOf(navigate)
   /** 「界面选中」的壳侧上下文：面声明随 navigate 下发，已加入条目来自面板镜像。 */
   const viewContext: SelectionContext | undefined =
     navigate === null
@@ -243,26 +236,31 @@ function WorkspacePanel(props: WorkspaceProps): ReactNode {
             {handshake === null
               ? '握手…'
               : handshake.ok
-                ? `协议 v${handshake.version} · ${handshake.namespace} · ${handshake.surfaces} 个面`
+                ? `协议 v${handshake.version} · ${handshake.namespace} · 已安装 ${handshake.surfaces} 个面`
                 : '握手失败'}
           </span>
         </header>
 
-        {navigate === null ? (
+        <nav className="hw-tabs" aria-label="工作台会话">
+          <button type="button" aria-pressed={mode === 'visual'} onClick={() => props.setMode('visual')}>A · 交互视图</button>
+          <button type="button" aria-pressed={mode === 'text'} onClick={() => props.setMode('text')}>B · 仅文字</button>
+        </nav>
+        {mode === 'text' ? (
+          <div className="hw-idle"><strong>文字会话</strong><span>此会话仅提供已启用的文字查询工具，结果显示在右侧对话中。</span></div>
+        ) : navigate === null ? (
           <div className="hw-idle">
             <strong>等助手把界面转过来</strong>
-            <span>在右侧会话里说一句「跟张三打个招呼」或「看下最新的上证指数」</span>
+            <span>在右侧会话提问，工具返回的视图会显示在这里。</span>
           </div>
-        ) : matched === null ? (
-          <UnknownView event={navigate} />
         ) : (
-          matched.render(navigate, viewContext)
+          <ViewBoundary key={navigate.commandId} event={navigate}>
+            <MountedView event={navigate} context={viewContext} />
+          </ViewBoundary>
         )}
 
         <p className="hw-hint">
-          左边是 workspace，右边是 DSH 原生会话。页面来自插件：模型把姓名或标的放进工具参数，
-          host 按登记校验后随 navigate 事件送到这里，`views.tsx` 按 view 名查表渲染；
-          行情由插件去真实接口取，取不到就整次失败，不显示假数字。
+          {mode === 'visual' && '点击「加入对话」，下一条消息会带上选中的内容。'}
+          {sessionId && <a href={`/hello-ui?sessionId=${encodeURIComponent(sessionId)}`} target="_blank" rel="noreferrer">在独立页面查看当前会话</a>}
         </p>
 
         <ul className="hw-log">
@@ -295,27 +293,15 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-/**
- * 确保存在一条演示会话：优先复用 sessionStorage 里的 id，没有就新建。
- *
- * host 刚启动时 `session/create` 可能还报 `service-unavailable`
- * （typert gateway 里 sessionController 尚未激活），所以这里按退避重试：
- * 首屏宁可多等一会儿，也不要直接空着右栏。
- *
- * @param workspace 会话工作目录（取自带话里的 workspace.path）；null 表示交给 host 默认
- * @returns 会话 id
- */
-async function createSession(workspace: string | null): Promise<string> {
-  const client = clientCtx
-  if (client === null) throw new Error('client context 还没就位')
+async function createSession(mode: 'visual' | 'text'): Promise<string> {
   let lastError: unknown = null
   for (const delay of CREATE_DELAYS) {
     if (delay > 0) await sleep(delay)
     try {
-      const created =
-        workspace === null ? await client.sessions.create() : await client.sessions.create({ cwd: workspace })
-      window.sessionStorage.setItem(SESSION_KEY, created)
-      return created
+      const response = await fetch('/agentic-workspace/session?mode=' + mode, { method: 'POST', credentials: 'same-origin' })
+      const body = await response.json()
+      if (!response.ok || !body.ok || !body.sessionId) throw new Error(body.message ?? '会话创建失败')
+      return body.sessionId
     } catch (error) {
       lastError = error
     }
@@ -323,15 +309,33 @@ async function createSession(workspace: string | null): Promise<string> {
   throw lastError ?? new Error('session create failed')
 }
 
-/** 回执：告诉框架「这个面真的到了人眼前」。失败不影响画面，下一次打开是新指令。 */
-async function acknowledge(commandId: string): Promise<void> {
-  if (commandId === '') return
+// 渲染函数和子组件都在边界内，只有 React 完成挂载后才回报成功。
+class ViewBoundary extends Component<{ event: any; children: ReactNode }, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError() { return { failed: true } }
+  componentDidCatch() { void acknowledge(this.props.event, 'unavailable') }
+  render() {
+    return this.state.failed ? <UnknownView event={this.props.event} /> : this.props.children
+  }
+}
+
+function MountedView({ event, context }: { event: any; context?: SelectionContext }): ReactNode {
+  const matched = viewOf(event)
+  useEffect(() => {
+    void acknowledge(event, matched ? 'applied' : 'unavailable')
+  }, [event, matched])
+  return matched ? matched.render(event, context) : <UnknownView event={event} />
+}
+
+async function acknowledge(event: any, status: 'applied' | 'unavailable'): Promise<void> {
+  const { sessionId, commandId } = event
+  if (!sessionId || !commandId) return
   try {
     await fetch(`${API}/navigate/ack`, {
       method: 'POST',
       credentials: 'same-origin',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ commandId, status: 'applied' }),
+      headers: { 'content-type': 'application/json', 'x-agentic-protocol': String(VERSION) },
+      body: JSON.stringify({ sessionId, commandId, status }),
     })
   } catch {
     // 回执失败不改变本地画面；框架侧下一次打开会生成新的 commandId
@@ -375,11 +379,12 @@ export function apply(ctx: ClientContext): void {
     ),
   )
 
-  // 打开页面就进这个面板：左侧 workspace 与右侧会话同屏，不先显示 DSH 默认会话页
+  // 只有明确进入工作台的页面才接管主面板。
   ctx.effect(() => {
-    ctx.layout.selectPanel(PANEL_ID)
+    const requested = new URLSearchParams(window.location.search).get('agentic') === '1'
+    if (requested) ctx.layout.selectPanel(PANEL_ID)
     return () => {
-      ctx.layout.selectPanel(null)
+      if (requested) ctx.layout.selectPanel(null)
       resetSelectionMirror()
       clientCtx = null
     }

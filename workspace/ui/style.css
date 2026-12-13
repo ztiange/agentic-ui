@@ -1,58 +1,52 @@
-:root {
-  --line: #e3e7ec;
-  --muted: #6b7684;
-  --accent: #2563eb;
-  --ok: #0f7b4f;
-}
-* { box-sizing: border-box; }
-body {
-  margin: 0;
-  min-height: 100vh;
-  display: flex;
-  justify-content: center;
-  background: #f4f6f8;
-  color: #1b232c;
-  font: 14px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
-}
-.shell { width: 100%; max-width: 860px; padding: 28px 20px 60px; display: flex; flex-direction: column; gap: 16px; }
-.head { display: flex; flex-direction: column; gap: 6px; }
-.brand { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
-.brand strong { font-size: 18px; letter-spacing: -0.3px; }
-.brand span { color: var(--muted); font-size: 12px; }
-.tools { color: var(--muted); font-size: 12px; }
-.tools code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: #374151; }
-.hint { margin: 0; color: var(--muted); font-size: 12px; }
-code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12px;
-  background: #eef1f4;
-  padding: 1px 5px;
-  border-radius: 4px;
-}
-.row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-button {
-  padding: 8px 14px;
-  border-radius: 8px;
-  border: 1px solid var(--accent);
-  background: var(--accent);
-  color: #fff;
-  font: inherit;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-}
-button:disabled { opacity: .5; cursor: default; }
-.note { margin: 0; min-height: 18px; color: var(--muted); font-size: 12px; }
-.stage {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 16px;
-  border: 1px dashed var(--line);
-  border-radius: 12px;
-  background: #fff;
-  min-height: 120px;
-}
-.stage > .idle { margin: auto; color: var(--muted); font-size: 13px; }
-.log { margin: 0; padding: 0 0 0 18px; color: var(--muted); font-size: 12px; line-height: 1.9; }
-@media (max-width: 640px) { .shell { padding: 18px 14px 40px; } }
+:root { --line:#dfe5ef;--muted:#617089;--accent:#2454c7;--ink:#182542; }
+* {box-sizing:border-box}
+body {margin:0;background:#f4f6fb;color:var(--ink);font:14px/1.55 system-ui,"PingFang SC",sans-serif}
+.shell {max-width:1050px;margin:auto;padding:26px 32px 60px}
+.head,.brand,nav,.diagnostics>div,h2 {display:flex;align-items:center;gap:12px}
+.head,h2 {justify-content:space-between}
+.brand strong {font-size:20px;letter-spacing:-.7px}
+.brand span {color:var(--muted);border-left:1px solid #ccd4e1;padding-left:12px}
+#status,.note,.log,h2 span {color:var(--muted);font-size:12px;font-weight:400}
+#status[data-connected=true] {color:#0d775f}
+#status::before {content:'';display:inline-block;width:7px;height:7px;background:currentColor;border-radius:100%;margin-right:7px}
+nav {margin:26px 0 16px;gap:4px;background:#e6ebf4;padding:4px;border-radius:11px;width:fit-content}
+.controls :is(button,input,select),nav button,.diagnostics button,#attachment button {font:inherit;color:inherit;border:1px solid var(--line);border-radius:8px;padding:9px 12px;background:white}
+.shell button {cursor:pointer}
+.controls button,nav button,.diagnostics button,#attachment button {font-size:13px;font-weight:550;cursor:pointer}
+button:disabled {opacity:.53;cursor:default}
+.controls button:enabled:hover,nav button:enabled:hover,.diagnostics button:enabled:hover {background:#f5f8ff;border-color:#a2b8ed}
+nav button {background:none;color:#5e6e89;border-color:transparent;padding:8px 17px}
+nav button[aria-pressed=true] {background:white;color:var(--accent);box-shadow:0 2px 5px #1d355614}
+.layout {display:grid;grid-template-columns:minmax(290px, .78fr) 1.3fr;gap:18px;align-items:start}
+.panel {min-width:0;background:white;padding:22px;border:1px solid var(--line);border-radius:16px;box-shadow:0 3px 12px #222f5405}
+h2 {font-size:16px;line-height:1.5;margin:0 0 16px;font-weight:650}
+#says {display:grid;gap:7px}
+#says button {text-align:left;color:#394e70;font-weight:450}
+#says button::before {content:'↗';color:#6282bb;margin-right:9px}
+#says button[aria-pressed=true] {color:#1c50b5;border-color:#c0d5ff;background:#eef4ff}
+form {margin-top:20px;border-top:1px solid var(--line);padding-top:18px}
+.controls label {display:block;font-size:12px;color:var(--muted);margin-bottom:12px}
+.controls :is(input,select) {display:block;width:100%;margin-top:6px;min-width:0;color:var(--ink);font-size:13px}
+select {font-family:ui-monospace,monospace;font-size:12px}
+#run {margin-top:6px;width:100%;background:var(--accent);border:none;color:white;text-align:center;padding:11px}
+#run:hover {background:#1743aa}
+#run span {margin-left:6px}
+.note {margin:12px 0 0;overflow-wrap:anywhere}
+.note[data-error=true] {color:#a42e38}
+.stage {min-width:0;overflow-wrap:anywhere}
+.idle {display:grid;place-content:center;justify-items:center;gap:10px;min-height:390px;text-align:center;border:1px dashed #cdd9ea;border-radius:14px;color:var(--muted);background:radial-gradient(#dce6f5 .75px,transparent .75px) center/16px 16px,#f8faff;padding:16px;font-size:13px}
+.idle strong {font-size:16px;color:#324665}
+.idle::before {content:'✦';font-size:32px;color:var(--accent);line-height:58px;width:60px;background:white;box-shadow:0 5px 22px #203a6920;border-radius:18px;margin-bottom:8px}
+.diagnostics {margin-top:18px}
+.diagnostics h2 {margin:0 auto 0 0}
+.diagnostics button {font-size:12px;padding:6px 10px}
+#answer,#attachment,#prompt {white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.85 system-ui;background:#eff5ff;color:#264d96;border-radius:10px;padding:14px}
+#answer:not([hidden]) + #stage:empty {display:none}
+#attachment {margin-top:14px}
+#attachment button {margin-left:8px;padding:3px 8px;font-size:12px}
+.log {list-style:none;margin:14px 0 0;padding:0;font-family:ui-monospace,monospace;line-height:2;overflow-wrap:anywhere}
+.log li {border-top:1px solid #edf1f7;padding:4px 0}
+.log time {margin-right:18px;color:#7787a0}
+body[data-mode=live] .head {margin-bottom:20px;flex-wrap:wrap}
+@media(max-width:720px){.layout{grid-template-columns:1fr}.shell{padding:18px 14px 40px}.panel{padding:15px}.head{flex-wrap:wrap}.brand span{display:none}.idle{min-height:180px}nav button{padding:8px 10px}.diagnostics>div{gap:4px}.diagnostics button{padding:5px}.stage{overflow:auto}}
+.fallback {white-space:pre-line}

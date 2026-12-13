@@ -1,11 +1,10 @@
 /**
- * workspace 的 DSH 宿主插件：把框架的 HostPort 五端口接到 DSH 上，让**真模型**在**真会话**里调 UI 工具。
+ * workspace 的 DSH 宿主插件：把框架的 UIHostPort 四端口接到 DSH 上，让**真模型**在**真会话**里调 UI 工具。
  *
- * 与 `workspace/run.mjs` 的差别只有一处：那里是测试宿主，模型那一跳由 `/dev/tool` 按钮代替；
+ * 与 `workspace/run.ts` 的差别只有一处：那里是测试宿主，模型那一跳由 `/dev/tool` 按钮代替；
  * 这里宿主是 DSH，工具由模型自己决定调。框架与插件一字未改。
  *
- * 页面插件不进这个文件：面与 `resolveTarget` 在 `plugins/hello-world/`、`plugins/quotes/`，
- * 组合在 `workspace/compose.mjs`；这里只把组合交给框架，再托管一次静态资源。
+ * 启用清单和插件工厂由 workspace/compose.ts 装配。
  *
  * 三处形状差必须由本文件兜住：
  *
@@ -13,12 +12,11 @@
  *    prompt 段只能在 agent 作用域里挂 —— 这里先记下，等 `agent/created` 再按会话挂。
  * 2. 框架工具的失败返回多一个 `code` 键，而 DSH 的 `output.schema` 是封闭对象 —— 声明里把它算进去。
  * 3. 框架的 `http.route` 要拿到原始 req/res（它自己读请求体、自己写 SSE 帧），DSH 的 prefix 路由正好给原始的。
- *
- * 绑定不落盘：示例用内存 KV，进程退出即丢；真实宿主把 `store.open` 换成 storage-domain。
  */
-import { createAgenticHost } from '../../src/index.mjs'
-import { createDemoDomain } from '../compose.mjs'
-import { serveExamples } from '../static.mjs'
+import { randomUUID } from 'node:crypto'
+import { createAgenticUI } from '../../src/index.ts'
+import { createDemoDomain } from '../compose.ts'
+import { serveExamples } from '../static.ts'
 
 export const name = 'agenticui-workspace'
 /** 缺一个都不激活：没有 Web 组合就没有 HTTP 面，也就没有这个插件。 */
@@ -44,40 +42,74 @@ const render = (_args, value) => [{ type: 'text', text: JSON.stringify(value) }]
  */
 export function apply(ctx) {
   const logger = typeof ctx.logger === 'function' ? ctx.logger('agenticui-workspace') : console
-  /** 框架在 mount 时给的东西；DSH 要按 agent 作用域挂，先存着。 */
-  const state = { allow: [], sections: [] }
-  const domain = createDemoDomain()
-
-  const host = createAgenticHost({
-    // 组合根：宿主只声明用哪些插件，登记与适配器由组合器成对产生
-    plugins: domain,
-    host: createDshHostPort(ctx, logger, state),
-    workspace: process.env.AGENTICUI_WORKSPACE ?? '/tmp/agenticui-workspace',
-    logger,
+  // 单个已认证操作员，服务端为每种模式分配一个固定会话。外部 ID 不能加入。
+  const state = { policies: new Map(), tools: [], allowed: () => [], sections: [] }
+  const sessions = new Map()
+  const port = createDshHostPort(ctx, state)
+  const host = createAgenticUI({
+    ...createDemoDomain(),
+    host: port,
     onEvent: (event) => {
-      const { kind, at, ...rest } = event
-      logger?.info?.(`[agentic] ${String(kind)} ${JSON.stringify(rest)}`)
+      logger?.info?.(`[agentic] ${String(event.kind)}`)
     },
   })
 
+  const queries = host.toolSpecs().filter(tool => tool.kind === 'read').map(tool => tool.name)
   ctx.effect(() => {
-    let disposed = false
-    /** @type {null | (() => Promise<void>)} */
-    let dispose = null
-    host.ready.then(
-      () => {
-        if (!disposed) dispose = host.mount()
-      },
-      (error) => logger?.warn?.(`agenticui: 框架未就绪：${String(error?.message ?? error)}`),
-    )
+    const dispose = host.mount()
     return () => {
-      disposed = true
-      void dispose?.()
+      state.policies.clear()
+      sessions.clear()
+      void dispose()
     }
   }, 'agenticui: agentic host')
 
-  // 壳与 view 模块：与 /agentic 同源，浏览器已带 DSH 的登录 cookie，所以能过同一道栅栏。
-  // 加一个页面插件不改这里：静态托管按 `static.mjs` 的一级目录白名单走，`plugins/` 整棵放行。
+  // 两个入口各自合并并发创建。模式由宿主解释，客户端不能传工具清单。
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'prefix',
+    path: '/agentic-workspace/session',
+    async handler(req, res) {
+      if (rejectUntrusted(ctx, req, res)) return
+      const url = new URL(req.url, 'http://localhost')
+      if (url.pathname !== '/agentic-workspace/session') {
+        return sendJson(res, 404, { ok: false, message: '未知路径' })
+      }
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, message: '只接受 POST 请求' })
+      const mode = url.searchParams.get('mode') ?? 'visual'
+      if (mode !== 'visual' && mode !== 'text') return sendJson(res, 400, { ok: false, message: '未知会话模式' })
+      try {
+        if (!sessions.has(mode)) {
+          const pending = createDemoSession(ctx, logger, state, mode, queries).catch(error => {
+            sessions.delete(mode)
+            throw error
+          })
+          sessions.set(mode, pending)
+        }
+        const sessionId = await sessions.get(mode)
+        sendJson(res, 200, { ok: true, sessionId })
+      } catch (error) {
+        logger?.warn?.(`agenticui: ${String(error?.message ?? error)}`)
+        sendJson(res, 503, { ok: false, message: '演示会话创建失败，请稍后重试' })
+      }
+    },
+  }), 'agenticui: demo session')
+
+  // 切回或重连后恢复待发附件，不重放导航，不消费提示词。
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'prefix',
+    path: '/agentic-workspace/selection',
+    handler(req, res) {
+      if (rejectUntrusted(ctx, req, res)) return
+      const url = new URL(req.url, 'http://localhost')
+      if (url.pathname !== '/agentic-workspace/selection') return sendJson(res, 404, { ok: false })
+      if (req.method !== 'GET') return sendJson(res, 405, { ok: false })
+      const id = url.searchParams.get('sessionId')
+      if (!state.policies.has(id)) return sendJson(res, 403, { ok: false, message: '未授权的会话' })
+      sendJson(res, 200, { ok: true, sessionId: id, selection: host.selectionOf(id) })
+    },
+  }), 'agenticui: pending selection')
+
+  // 静态壳和组件包与 DSH 共用登录栅栏。
   ctx.effect(
     () =>
       ctx.webServer.register({
@@ -99,20 +131,31 @@ export function apply(ctx) {
         path: '/hello-ui',
         handler: (req, res) => {
           if (rejectUntrusted(ctx, req, res)) return
-          res.writeHead(302, { location: '/examples/workspace/ui/live.html', 'cache-control': 'no-store' })
+          res.writeHead(302, { location: '/examples/workspace/ui/live.html' + new URL(req.url, 'http://localhost').search, 'cache-control': 'no-store' })
           res.end()
         },
       }),
     'agenticui: shell',
   )
 
-  // 工具白名单与 prompt 段按会话挂：框架给的是全局的，DSH 的 agent 作用域才带会话身份。
+  // 工具只注册到主动接入的 agent 作用域，普通 agent 不安装任何限制或提示。
   ctx.on('agent/created', ({ agent }) => {
-    if (!agent?.ctx?.tools) return
-    agent.ctx.effect(() => agent.ctx.tools.restrict({ allow: state.allow }), 'agenticui.restrict')
-
-    const sessionId = agent.session?.id ?? agent.id
-    if (agent.ctx.systemPrompt === undefined || sessionId === undefined) return
+    const sessionId = agent?.session?.id
+    if (!sessionId || !state.policies.has(sessionId) || !agent.ctx?.tools) return
+    const allowed = state.allowed(sessionId)
+    // 只读演示会话不继承全局工具。DSH 的 restrict 仅过滤全局层。
+    agent.ctx.effect(() => agent.ctx.tools.restrict({ allow: [] }), 'agenticui.restrict')
+    for (const spec of state.tools) {
+      if (!allowed.includes(spec.name)) continue
+      agent.ctx.effect(() => agent.ctx.tools.register({
+        name: spec.name,
+        description: spec.description,
+        parameters: spec.parameters,
+        output: { schema: RESULT_SCHEMA, render },
+        execute: async (args, exec) => normalizeResult(await spec.execute(args, exec)),
+      }), `agenticui.tool.${spec.name}`)
+    }
+    if (!agent.ctx.systemPrompt) return
     for (const section of state.sections) {
       agent.ctx.effect(
         () =>
@@ -128,55 +171,52 @@ export function apply(ctx) {
   })
 }
 
+async function createDemoSession(ctx, logger, state, mode, queries) {
+  const controller = optionalService(ctx, 'sessionController')
+  if (typeof controller?.create !== 'function') throw new Error('DSH 会话服务尚未就绪')
+  // create 内可能同步触发 agent/created，必须预先登记由服务端分配的 ID。
+  const sessionId = `session-${randomUUID()}`
+  const tools = mode === 'visual' ? 'all' : queries
+  state.policies.set(sessionId, { tools })
+  try {
+    const created = await controller.create({ sessionId, cwd: process.env.AGENTICUI_WORKSPACE ?? '/tmp/agenticui-workspace' })
+    if (created?.sessionId !== sessionId) throw new Error('DSH 未确认指定会话')
+  } catch (error) {
+    state.policies.delete(sessionId)
+    throw error
+  }
+  if (typeof controller.rename === 'function') {
+    try {
+      await controller.rename({ sessionId, title: mode === 'visual' ? 'Agentic UI · 交互视图' : 'Agentic UI · 仅文字' })
+    } catch (error) {
+      logger?.warn?.(`agenticui: 会话 ${sessionId} 命名失败（不影响使用）：${String(error?.message ?? error)}`)
+    }
+  }
+  return sessionId
+}
+
 /**
- * 框架的 HostPort 五端口 → DSH 服务。
+ * 框架的 UIHostPort 四端口 → DSH 服务。
  * @param {Record<string, any>} ctx
- * @param {{ warn?: (message: string) => void, info?: (message: string) => void }} logger
- * @param {{ allow: string[], sections: { name: string, order: number, text: (context: { sessionId: string | null }) => string }[] }} state
+ * @param {Record<string, any>} state
  */
-function createDshHostPort(ctx, logger, state) {
+function createDshHostPort(ctx, state) {
   return {
     session: {
-      /** 只有壳调 `/select` / `/bind` 时才会走到：真会话由人在 DSH 里开，框架不替人开。 */
-      async create({ title, workspace }) {
-        const controller = optionalService(ctx, 'sessionController')
-        if (controller === undefined || typeof controller.create !== 'function') {
-          throw new Error('没有 sessionController 服务：这个组合里框架不能自己建会话')
-        }
-        const created = await controller.create({ cwd: workspace })
-        const sessionId = created?.sessionId
-        if (typeof sessionId !== 'string' || sessionId === '') throw new Error('创建会话没有返回 sessionId')
-        if (typeof controller.rename === 'function') {
-          try {
-            await controller.rename({ sessionId, title })
-          } catch (error) {
-            logger?.warn?.(`agenticui: 会话 ${sessionId} 命名失败（不影响绑定）：${String(error?.message ?? error)}`)
-          }
-        }
-        return sessionId
-      },
+      policyFor: id => state.policies.get(id) ?? null,
+      canAccess: (_req, id) => state.policies.has(id),
       /** 模型调工具时的当前会话：从 exec.agent 取，不从进程状态猜。 */
       currentOf(exec) {
-        return exec?.agent?.session?.id ?? exec?.agent?.id ?? null
+        return exec?.agent?.session?.id ?? null
       },
     },
 
     tools: {
       register(spec) {
-        return ctx.effect(
-          () =>
-            ctx.tools.register({
-              name: spec.name,
-              description: spec.description,
-              parameters: spec.parameters,
-              output: { schema: RESULT_SCHEMA, render },
-              execute: async (args, exec) => normalizeResult(await spec.execute(args, exec)),
-            }),
-          `agenticui.tool.${spec.name}`,
-        )
+        state.tools.push(spec)
       },
-      restrict(names) {
-        state.allow = [...names]
+      restrict(_names, forSession) {
+        state.allowed = forSession
       },
     },
 
@@ -192,13 +232,6 @@ function createDshHostPort(ctx, logger, state) {
       },
       fence(req, res) {
         return rejectUntrusted(ctx, req, res)
-      },
-    },
-
-    store: {
-      async open({ name }) {
-        logger?.info?.(`agenticui: 绑定用内存 KV（${name}），进程退出即丢`)
-        return memoryKv()
       },
     },
   }
@@ -242,25 +275,7 @@ function normalizeResult(result) {
   return out
 }
 
-/** 内存 KV：框架要的只有 get / put / entries / size / close。 */
-function memoryKv() {
-  const map = new Map()
-  return {
-    get: (key) => map.get(key),
-    put: async (key, value) => {
-      map.set(key, value)
-    },
-    entries: () => [...map.entries()],
-    get size() {
-      return map.size
-    },
-    close: async () => {
-      map.clear()
-    },
-  }
-}
-
 function sendJson(res, status, payload) {
-  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' })
+  res.writeHead(status, { 'cache-control': 'no-store', 'content-type': 'application/json; charset=utf-8' })
   res.end(JSON.stringify(payload))
 }

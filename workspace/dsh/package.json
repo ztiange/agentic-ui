@@ -17,7 +17,7 @@
   ],
   "scripts": {
     "types": "node scripts/dsh-types.mjs",
-    "typecheck": "node scripts/dsh-types.mjs && tsc -p tsconfig.client.json --noEmit",
+    "typecheck": "node ../build.ts && node scripts/dsh-types.mjs && tsc -p tsconfig.client.json --noEmit",
     "build": "node scripts/build-client.mjs"
   },
   "dsh": {
