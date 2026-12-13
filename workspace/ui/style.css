@@ -50,3 +50,7 @@ select {font-family:ui-monospace,monospace;font-size:12px}
 body[data-mode=live] .head {margin-bottom:20px;flex-wrap:wrap}
 @media(max-width:720px){.layout{grid-template-columns:1fr}.shell{padding:18px 14px 40px}.panel{padding:15px}.head{flex-wrap:wrap}.brand span{display:none}.idle{min-height:180px}nav button{padding:8px 10px}.diagnostics>div{gap:4px}.diagnostics button{padding:5px}.stage{overflow:auto}}
 .fallback {white-space:pre-line}
+
+#tasks:not(:empty) {display:flex; flex-wrap:wrap; gap:8px; margin-bottom:18px}
+#tasks h2 {width:100%;margin:0}
+#back {margin-bottom:12px}

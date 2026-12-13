@@ -1,4 +1,5 @@
 // 侧栏和会话输入框共享一个镜像。切换时立即清空，连接后再从宿主读取本会话的待发引用。
+import { PROTOCOL_VERSION } from '../../../../src/protocol.ts'
 import { useSyncExternalStore } from 'react'
 
 export interface SelectionItem {
@@ -83,7 +84,7 @@ export async function saveSelection(
   const response = await fetch(`${API}/selection`, {
     method: 'POST',
     credentials: 'same-origin',
-    headers: { 'content-type': 'application/json', 'x-agentic-protocol': '3' },
+    headers: { 'content-type': 'application/json', 'x-agentic-protocol': String(PROTOCOL_VERSION) },
     body: JSON.stringify({ sessionId: ownerSessionId, surface, items }),
   })
   /** 响应体可能不是 JSON（栅栏 503 之类）：统一按「拿不到 ok」处理。 */

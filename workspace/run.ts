@@ -13,9 +13,10 @@
  * 插件由 enabled.json 声明。启动前编译静态壳使用的 React 组件。
  * `/dev/*` 不在框架契约里，只是把「模型侧调工具」也变成可 curl 的；正式宿主不提供。
  */
-import { PROTOCOL_VERSION, createAgenticUI, toolNameOf } from '../src/index.ts'
+import { PROTOCOL_VERSION, createRuntime } from '../src/index.ts'
 import { createTestHostPort } from '../src/testing/host.ts'
 import { NAMESPACE, createDemoDomain } from './compose.ts'
+import { mountTasks } from './tasks.ts'
 import { buildWorkspace } from './build.ts'
 import { serveExamples } from './static.ts'
 
@@ -45,22 +46,22 @@ for (let index = 0; index < argv.length; index += 1) {
 await buildWorkspace()
 const textSessions = new Set<string>()
 const domain = createDemoDomain()
-const queries = domain.plugins.flatMap(plugin => plugin.readTools?.map(tool => tool.name) ?? [])
+const queries = domain.plugins.flatMap(plugin => plugin.tools.filter(tool => !tool.surface).map(tool => tool.id))
 const port = createTestHostPort({
   policyFor: id => ({ tools: textSessions.has(id) ? queries : 'all' }),
 })
 
-const host = createAgenticUI({
+const host = createRuntime({
+  workspace: options.workspace,
   ...domain,
   host: port,
   onEvent: (event) => {
-    const { kind, at, ...rest } = event
-    console.log(`[event] ${String(kind)} ${JSON.stringify(rest)}`)
+    console.log('[event] ' + event.kind)
   },
 })
 
-await host.ready
 const dispose = host.mount()
+const navigation = mountTasks(port, host, domain)
 
 // ───────────── dev 端点：让「模型调工具」也能用 curl 驱动 ─────────────
 
@@ -70,18 +71,15 @@ port.http.route('/dev', async (req, res) => {
     const rest = url.pathname.replace(/^\/dev\/?/, '')
     const method = String(req.method ?? 'GET').toUpperCase()
     if (method === 'POST' && rest === 'session') {
-      const sessionId = await port.session.create({ title: 'Agentic UI 演示', workspace: options.workspace })
+      const { sessionId } = await host.openFree({ context: {}, skills: [],
+        tools: url.searchParams.get('mode') === 'text' ? queries : host.toolSpecs().map(spec => spec.name) })
       if (url.searchParams.get('mode') === 'text') textSessions.add(sessionId)
       send(res, 200, { ok: true, sessionId })
       return
     }
     if (method === 'GET' && rest === 'tools') {
       const sessionId = url.searchParams.get('sessionId') ?? ''
-      const specs = host.toolSpecs(sessionId).map(spec => {
-        if (spec.kind === 'read') return spec
-        const surface = host.surfaces.find(item => toolNameOf(item, host.toolPrefix) === spec.name)!
-        return { ...spec, surfaceId: surface.id, title: surface.title }
-      })
+      const specs = host.toolSpecs(sessionId)
       send(res, 200, { ok: true, tools: specs.map(spec => spec.name), specs, selection: host.selectionOf(sessionId) })
       return
     }
@@ -159,6 +157,7 @@ let closed = false
 async function shutdown() {
   if (closed) return
   closed = true
+  navigation?.dispose()
   await dispose()
   await close()
   process.exit(0)

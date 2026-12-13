@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { CODES, createAgenticUI } from '../src/index.ts'
+import { CODES, createRuntime, defineTool, object } from '../src/index.ts'
 import { createTestHostPort } from '../src/testing/host.ts'
 import { createDemoDomain } from '../workspace/compose.ts'
 import { callJson, readSseEvent, withTimeout, WORKSPACE } from './support/hello.ts'
@@ -15,11 +15,11 @@ async function start() {
     canAccess: (req, id, account) => account === 'E1001' && req.headers['x-test-owner'] === id && !revoked.has(id),
   })
   const plugins = createDemoDomain()
-  plugins.plugins.find(plugin => plugin.id === 'hello-world')!.readTools = [
-    { name: 'facts', description: '只读查询', parameters: {}, execute: async () => 'ok' },
-  ]
-  const host = createAgenticUI({ ...plugins, host: port, now: () => now })
-  await host.ready
+  plugins.plugins.push({ id: 'facts', tools: [defineTool({
+    id: 'facts', description: '只读查询', resolver: { input: object({}), output: object({}), resolve: () => ({ data: {} }) },
+    toAgent: () => ({ summary: 'ok' }),
+  })] })
+  const host = createRuntime({ ...plugins, host: port, now: () => now })
   const dispose = host.mount()
   const { url, close } = await port.listen()
   const a = await port.session.create({ title: 'A', workspace: WORKSPACE })
@@ -29,7 +29,7 @@ async function start() {
     callJson(url, path, { method: 'POST', headers: headers(owner), body })
   async function subscribe(id: string) {
     const controller = new AbortController()
-    const response = await fetch(url + host.routes.events + '?protocol=3&sessionId=' + encodeURIComponent(id), {
+    const response = await fetch(url + host.routes.events + '?protocol=4&sessionId=' + encodeURIComponent(id), {
       headers: headers(id), signal: controller.signal,
     })
     assert.equal(response.status, 200)
@@ -60,7 +60,7 @@ test('会话策略同时控制工具清单、提示、执行和可选中的面',
   assert.equal((await port.callTool('facts', {}, a)).status, 'ok')
   assert.equal((await port.callTool('facts', {}, b)).code, CODES.sessionForbidden)
   assert.equal((await port.callTool('greet_ui_hello_world', {}, b)).code, CODES.sessionForbidden)
-  await assert.rejects(host.openSurface(b, { surface: 'hello.world' }), { code: CODES.sessionForbidden })
+  assert.equal((await host.agentFor({ sessionId: b }).invoke({ toolId: 'greet_ui_hello_world', args: {} })).state, 'rejected')
   assert.throws(() => host.setSelection(b, { surface: 'files.browse', items: [{ id: 'f' }] }), { code: CODES.sessionForbidden })
   const list = await callJson(app.url, host.routes.surfaces + '?sessionId=' + b, { headers: app.headers(b) })
   assert.deepEqual(list.body.surfaces.map((item: { id: string }) => item.id), ['hello.person'])
@@ -72,8 +72,8 @@ test('两条真实 SSE 连接交错导航、选中、断线重连和权限撤销
   const { host, a, b, subscribe, post } = app
   const first = await subscribe(a)
   const second = await subscribe(b)
-  await host.openSurface(a, { surface: 'hello.world' })
-  await host.openSurface(b, { surface: 'hello.person', params: { name: 'B' } })
+  await host.agentFor({ sessionId: a }).invoke({ toolId: 'greet_ui_hello_world', args: {} })
+  await host.agentFor({ sessionId: b }).invoke({ toolId: 'greet_ui_hello_person', args: { name: 'B' } })
   for (const id of [b, a]) {
     const result = await post(id, host.routes.selection, { sessionId: id, surface: 'files.browse', items: [{ id }] })
     assert.equal(result.status, 200)
@@ -87,7 +87,7 @@ test('两条真实 SSE 连接交错导航、选中、断线重连和权限撤销
     assert.equal(selection.items[0].id, id)
   }
   first.abort()
-  await host.openSurface(a, { surface: 'hello.world' })
+  await host.agentFor({ sessionId: a }).invoke({ toolId: 'greet_ui_hello_world', args: {} })
   const again = await subscribe(a)
   app.port.renderPrompt(b)
   assert.equal((await second.next()).sessionId, b)
@@ -95,7 +95,7 @@ test('两条真实 SSE 连接交错导航、选中、断线重连和权限撤销
   app.port.renderPrompt(a)
   assert.equal((await again.next()).removed, true)
   app.revoked.add(a)
-  await host.openSurface(a, { surface: 'hello.world' })
+  await host.agentFor({ sessionId: a }).invoke({ toolId: 'greet_ui_hello_world', args: {} })
   await assert.rejects(again.next(), /SSE 连接提前结束/)
   second.abort()
 })
@@ -108,7 +108,9 @@ test('没有会话、未授权、版本不匹配时拒绝订阅；篡改 session
     const response = await fetch(url + host.routes.events + query, { headers: app.headers(b), signal: AbortSignal.timeout(2000) })
     assert.equal(response.status, status)
   }
-  const { commandId } = await host.openSurface(a, { surface: 'hello.world' })
+  const result = await host.agentFor({ sessionId: a }).invoke({ toolId: 'greet_ui_hello_world', args: {} })
+  assert.equal(result.state, 'dispatched')
+  const { commandId } = result
   const ack = { sessionId: a, commandId, status: 'applied' }
   assert.equal((await post(b, host.routes.navigateAck, ack)).status, 403)
   assert.equal((await post(b, host.routes.navigateAck, { ...ack, sessionId: b })).body.code, CODES.badCommandId)

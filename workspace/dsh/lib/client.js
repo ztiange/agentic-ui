@@ -30,55 +30,35 @@ __export(index_exports, {
   name: () => name
 });
 module.exports = __toCommonJS(index_exports);
-var import_react7 = require("react");
-
-// src/client/format.ts
-function short(id) {
-  return id.length <= 10 ? id : `…${id.slice(-8)}`;
-}
-function messageOf(error) {
-  return error instanceof Error ? error.message : String(error);
-}
-
-// ../../src/client.ts
-var import_react = require("react");
+var import_react8 = require("react");
 
 // ../../src/protocol.ts
+var PROTOCOL_VERSION = 4;
 var ROUTE_PATHS = Object.freeze({
   status: "status",
   surfaces: "surfaces",
-  tasks: "tasks",
-  select: "select",
-  bind: "bind",
-  bindings: "bindings",
   events: "events",
   navigateAck: "navigate/ack",
+  selection: "selection",
+  workspace: "workspace",
+  edit: "edit",
   proposalsSettle: "proposals/settle",
+  submit: "submit",
   confirm: "confirm",
-  selection: "selection"
+  back: "back",
+  discard: "discard"
 });
 var EVENTS = Object.freeze({
-  /** 会话 → UI：按登记打开一面；带 commandId，UI 应用后回报 navigate/ack。 */
   navigate: "navigate",
-  /** 会话 → UI：把草稿推给界面本地状态；零业务写，采用与否由人点。 */
+  selection: "selection-changed",
   proposal: "proposal",
-  /** UI → 会话：提案被采用或忽略（只记账，不写业务）。 */
   proposalSettled: "proposal-settled",
-  /** 事实被改写：UI 据此刷新清单与详情，而不是看模型说了什么。 */
-  taskChanged: "task-changed",
-  /** UI → 会话：人在界面上「添加到对话」的选中项变了；随下一条 prompt 带入一次即消费，零业务写。 */
-  selection: "selection-changed"
+  changed: "workspace-changed",
+  committed: "committed",
+  focus: "session-focus"
 });
 var IMPLEMENTED_EVENT_KINDS = Object.freeze(Object.values(EVENTS));
 var NAVIGATION_STATUS = Object.freeze(["applied", "inactive", "unavailable", "conflict"]);
-var RESERVED = Object.freeze({
-  /** 业务写入结果以持久记录投影回发起会话。 */
-  receipt: "receipt",
-  /** 表单实例标识与草稿版本；UI 回报实际版本，冲突即 conflict。 */
-  formInstance: "formInstance",
-  /** 落锤请求的幂等键：崩溃窗口与重放的恢复依据。 */
-  idempotencyKey: "idempotencyKey"
-});
 var AgenticError = class extends Error {
   /** HTTP 状态码 */
   status;
@@ -95,14 +75,14 @@ var AgenticError = class extends Error {
   }
 };
 var CODES = Object.freeze({
+  staleWorkspace: "stale-workspace",
   sessionForbidden: "session-forbidden",
   navigationConflict: "navigation-conflict",
   /** 协议版本不匹配 */
   protocolMismatch: "protocol-mismatch",
+  unknownTool: "unknown-tool",
   /** 登记里没有这个面 */
   unknownSurface: "unknown-surface",
-  /** 这个面不适用于当前对象类型或任务类型 */
-  surfaceNotApplicable: "surface-not-applicable",
   /** 这个面不收草稿，只能打开 */
   noDraft: "no-draft",
   /** 这个面没有声明可选中对象，不能「添加到对话」 */
@@ -115,19 +95,13 @@ var CODES = Object.freeze({
   emptyProposal: "empty-proposal",
   /** 整单材料缺必填或格式不合法 */
   badMaterial: "bad-material",
-  /** 这条会话没有绑定任务 */
-  sessionNotBound: "session-not-bound",
-  /** 请求的任务不是这条会话绑定的任务 */
-  taskNotBound: "task-not-bound",
   /** 服务端此刻没有给这个动作 */
   actionNotOffered: "action-not-offered",
   /** 任务此刻办不了 */
   taskBlocked: "task-blocked",
-  /** 任务没有可办理的对象 */
-  noTarget: "no-target",
   /** 确认句柄无效、过期、已被使用或与本次动作对不上 */
   confirmationInvalid: "confirmation-invalid",
-  /** 没有启用确认凭据仓 */
+  /** 确认凭据缺失或无效 */
   confirmationUnavailable: "confirmation-unavailable",
   /** 缺会话身份 */
   noSession: "no-session",
@@ -137,23 +111,20 @@ var CODES = Object.freeze({
   badRequest: "bad-request",
   /** 未知路径 */
   unknownRoute: "unknown-route",
-  /** 资源不存在或不属于本人（由后端裁决） */
-  notFound: "not-found",
   /** 方法不允许 */
   methodNotAllowed: "method-not-allowed",
   /** 宿主存储不可用 */
   storageUnavailable: "storage-unavailable",
   /** host 尚未就绪 */
   notReady: "not-ready",
-  /** 工作区未配置 */
-  workspaceNotConfigured: "workspace-not-configured",
-  /** 领域后端拒绝了这次请求 */
-  domainRejected: "domain-rejected",
   /** 领域后端不可达或返回了看不懂的东西 */
   domainError: "domain-error",
   /** 面插件或插件组合的形状不合法（装配期） */
   badPlugin: "bad-plugin"
 });
+
+// ../../src/client.ts
+var import_react = require("react");
 
 // ../../src/draft.ts
 function cleanDraft(fields2, raw, mode, options = {}) {
@@ -460,17 +431,109 @@ function object(shape) {
 }
 
 // ../../src/client.ts
+async function workspaceRequest(path, sessionId, body) {
+  const response = await fetch(path + (body ? "" : "?sessionId=" + encodeURIComponent(sessionId)), {
+    method: body ? "POST" : "GET",
+    headers: { "content-type": "application/json", "x-agentic-protocol": String(PROTOCOL_VERSION) },
+    body: body ? JSON.stringify({ ...body, sessionId }) : void 0
+  });
+  const data = await response.json();
+  if (!response.ok || !data.ok) throw new Error(data.message || "工作区请求失败");
+  return data;
+}
+function formActions(sessionId, form) {
+  const stamp = { generation: form.generation, draftVersion: form.draftVersion };
+  return {
+    edit: (fields2) => workspaceRequest("/agentic/edit", sessionId, { ...stamp, fields: fields2 }),
+    submit: (actionId, fields2) => workspaceRequest("/agentic/submit", sessionId, { ...stamp, fields: fields2, actionId, submissionId: crypto.randomUUID() }),
+    settle: (outcome) => workspaceRequest("/agentic/proposals/settle", sessionId, { proposalId: form.proposal?.proposalId, outcome }),
+    confirm: (confirmationId) => workspaceRequest("/agentic/confirm", sessionId, { confirmationId }),
+    discard: () => workspaceRequest("/agentic/discard", sessionId, stamp)
+  };
+}
 function defineRenderer(options) {
   if (!options.id.trim() || !options.component) throw new TypeError("视图需要 ID 和组件");
   return {
     id: options.id,
     examples: options.examples ?? [],
     schema: options.schema,
-    render({ target, surface, sessionId }, context) {
+    render({ target, surface, sessionId, form }, context) {
       const data = options.schema.parse(target.params);
-      return (0, import_react.createElement)(options.component, { data, surface, sessionId, surfaceSpec: context?.surfaceSpec, selected: context?.selected, saveSelection: context?.saveSelection });
+      return (0, import_react.createElement)(options.component, { data, form, surface, sessionId, surfaceSpec: context?.surfaceSpec, selected: context?.selected, saveSelection: context?.saveSelection });
     }
   };
+}
+
+// ../render/workspace.ts
+function workspaceConnection(id, handlers) {
+  let active = true;
+  let sequence = 0;
+  let loaded = false;
+  let loading = false;
+  let taskEnabled = false;
+  const request = (path, body) => workspaceRequest(path, id, body);
+  function fail(error) {
+    if (active) handlers.error(String(error));
+  }
+  async function tasks() {
+    const data = await request("/agentic-tasks");
+    if (active) {
+      taskEnabled = true;
+      handlers.tasks(data);
+    }
+  }
+  async function choose(params) {
+    if (loading || !active) return;
+    loading = true;
+    try {
+      const data = await request("/agentic-tasks", params);
+      if (!active) return;
+      if (data.sessionId && data.sessionId !== id) handlers.focus(data.sessionId);
+      else await tasks();
+    } catch (e) {
+      fail(e);
+    } finally {
+      loading = false;
+    }
+  }
+  async function refresh() {
+    const start = ++sequence;
+    const { current } = await request("/agentic/workspace");
+    if (!active || sequence !== start) return;
+    if (current || loaded) handlers.render(current ? { ...current, sessionId: id } : null);
+    loaded = !!current;
+  }
+  return {
+    connect(withTasks) {
+      void refresh().catch(fail);
+      if (withTasks) void tasks().catch(fail);
+    },
+    receive(event) {
+      if (!active || event.sessionId !== id) return;
+      if (event.kind === "session-focus") handlers.focus(event.nextSessionId);
+      if (event.kind === "navigate") {
+        sequence++;
+        loaded = true;
+        handlers.render(event);
+      } else if (["committed", "workspace-changed", "proposal", "proposal-settled"].includes(event.kind)) {
+        void refresh().catch(fail);
+        if (taskEnabled && event.kind === "committed") void choose({ advance: true });
+      }
+    },
+    choose,
+    back: () => request("/agentic/back", {}).catch(fail),
+    close() {
+      active = false;
+    }
+  };
+}
+
+// src/client/format.ts
+function short(id) {
+  return id.length <= 10 ? id : `…${id.slice(-8)}`;
+}
+function messageOf(error) {
+  return error instanceof Error ? error.message : String(error);
 }
 
 // ../../plugins/hello-world/schema.ts
@@ -823,7 +886,7 @@ function QuotesCard({ data }) {
         /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("td", { children: amount(q.amount) })
       ] }, q.symbol)) })
     ] }) }),
-    notes.map((note) => /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("p", { children: note }, note)),
+    notes.map((note2) => /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("p", { children: note2 }, note2)),
     /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("footer", { children: [
       data.source,
       " · 读取于 ",
@@ -1050,37 +1113,179 @@ var client_default4 = defineRenderer({
   examples: [{ surfaceId: "files.browse", say: "看看这个项目有哪些文件", args: {} }]
 });
 
+// ../../plugins/tickets/client.tsx
+var import_react4 = require("react");
+
+// ../../plugins/tickets/schema.ts
+var ticketInput = object({ ticketId: string().describe("工单号，例如 T-1001。已进入待办时可省略") });
+var ticket = object({
+  id: string().required(),
+  title: string().required(),
+  description: string().required(),
+  notes: strings().required(),
+  state: oneOf("pending", "accepted", "rejected").required()
+});
+var note = string().maxLength(500);
+var decision = oneOf("accepted", "rejected");
+var receipt = object({ id: string().required(), message: string().required() });
+
+// ../../plugins/tickets/client.tsx
+var import_jsx_runtime5 = require("react/jsx-runtime");
+function Editor({ sessionId, form }) {
+  const actions = formActions(sessionId, form);
+  const [note2, setNote] = (0, import_react4.useState)(String(form.draft.note ?? ""));
+  const [decision2, setDecision] = (0, import_react4.useState)(String(form.draft.decision ?? ""));
+  const [pending, setPending] = (0, import_react4.useState)();
+  const [busy, setBusy] = (0, import_react4.useState)(false);
+  const [message, setMessage] = (0, import_react4.useState)("");
+  const fields2 = Object.entries({ note: note2, decision: decision2 }).filter(([, value]) => value.trim());
+  async function run(request) {
+    setBusy(true);
+    setMessage("");
+    try {
+      const { result } = await request;
+      setPending(result?.state === "pending" ? result : void 0);
+      if (result?.reason) setMessage(result.reason);
+    } catch (error) {
+      setPending(void 0);
+      setMessage(error instanceof Error ? error.message : "提交失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("fieldset", { disabled: busy, style: { display: "grid", gap: 10, border: 0, padding: 0, minWidth: 0 }, children: [
+    form.proposal && /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { style: { background: "#edf4ff", padding: 12, borderRadius: 8 }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("strong", { children: "助手建议的备注" }),
+      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("p", { children: String(form.proposal.payload.note) }),
+      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("button", { onClick: () => run(actions.settle("accepted")), children: "采用" }),
+      " ",
+      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("button", { onClick: () => run(actions.settle("dismissed")), children: "忽略" })
+    ] }),
+    form.writable.includes("note") && /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("label", { children: [
+      "办理备注",
+      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
+        "textarea",
+        {
+          rows: 3,
+          maxLength: 500,
+          style: {
+            display: "block",
+            width: "100%",
+            boxSizing: "border-box",
+            border: "1px solid #bdcbd9",
+            borderRadius: 7,
+            padding: 9,
+            font: "inherit"
+          },
+          value: note2,
+          onChange: (event) => {
+            setNote(event.target.value);
+            setPending(void 0);
+          }
+        }
+      )
+    ] }),
+    form.writable.includes("decision") && /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("label", { children: [
+      "分诊结果　",
+      /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
+        "select",
+        {
+          value: decision2,
+          onChange: (event) => {
+            setDecision(event.target.value);
+            setPending(void 0);
+          },
+          children: [
+            /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("option", { value: "", children: "请选择" }),
+            /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("option", { value: "accepted", children: "受理" }),
+            /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("option", { value: "rejected", children: "退回" })
+          ]
+        }
+      )
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { style: { display: "flex", flexWrap: "wrap", gap: 6 }, children: [
+      form.writable.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("button", { onClick: () => run(actions.edit(Object.fromEntries(fields2))), children: "保存草稿" }),
+      form.canDiscard && /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("button", { onClick: () => run(actions.discard()), children: "关闭表单" }),
+      form.actions.map((action) => /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("button", { onClick: () => run(actions.submit(
+        action.actionId,
+        Object.fromEntries(fields2.filter(([name2]) => action.writable.includes(name2)))
+      )), children: action.label }, action.actionId))
+    ] }),
+    pending && /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { role: "alert", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("p", { children: pending.summary }),
+      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("button", { onClick: () => run(actions.confirm(pending.confirmationId)), children: "确认办理" }),
+      " ",
+      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("button", { onClick: () => run(actions.edit(Object.fromEntries(fields2))), children: "取消" })
+    ] }),
+    message && /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { role: "alert", style: { color: "#a33" }, children: message }),
+    form.draftVersion > 0 && /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("small", { children: [
+      "最近保存的草稿 · 第 ",
+      form.draftVersion,
+      " 版"
+    ] })
+  ] });
+}
+var client_default5 = defineRenderer({
+  id: "ticket",
+  schema: ticket,
+  examples: [{ surfaceId: "ticket.detail", say: "查看工单 T-1001", args: { ticketId: "T-1001" } }],
+  component({ sessionId, data, form }) {
+    return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("article", { style: {
+      display: "grid",
+      gap: 12,
+      padding: 16,
+      border: "1px solid #dbe3ef",
+      borderRadius: 12,
+      background: "#fff",
+      color: "#192d49",
+      overflowWrap: "anywhere",
+      fontSize: 14
+    }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("small", { style: { color: "#28684e" }, children: [
+        data.id,
+        "　·　",
+        { pending: "待分诊", accepted: "已受理", rejected: "已退回" }[data.state]
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("strong", { style: { fontSize: 19 }, children: data.title }),
+      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { children: data.description }),
+      data.notes.map((note2, i) => /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { style: { borderLeft: "3px solid #95b7ee", paddingLeft: 8 }, children: note2 }, i)),
+      form && /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Editor, { sessionId, form }, [sessionId, form.generation, form.draftVersion].join("-"))
+    ] });
+  }
+});
+
 // ../build/registry.ts
 var groups = {
   "hello-world": [client_default].flat(),
   "weather": [client_default2].flat(),
   "quotes": [client_default3].flat(),
-  "files": [client_default4].flat()
+  "files": [client_default4].flat(),
+  "tickets": [client_default5].flat()
 };
 var renderers = Object.values(groups).flat();
 
 // src/client/views.tsx
-var import_jsx_runtime5 = require("react/jsx-runtime");
+var import_jsx_runtime6 = require("react/jsx-runtime");
 function viewOf(event) {
   return renderers.find((renderer) => renderer.id === event?.target?.view) ?? null;
 }
 function UnknownView(props) {
   const summary = props.event?.target?.params?.summary;
   if (typeof summary === "string") {
-    return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "hw-unknown", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("strong", { children: "视图不可用，已显示文字摘要" }),
-      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { style: { whiteSpace: "pre-line" }, children: summary })
+    return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "hw-unknown", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("strong", { children: "视图不可用，已显示文字摘要" }),
+      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { style: { whiteSpace: "pre-line" }, children: summary })
     ] });
   }
-  return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "hw-unknown", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("strong", { children: "这个面没有对应的视图实现" }),
-    /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("span", { children: [
+  return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "hw-unknown", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("strong", { children: "这个面没有对应的视图实现" }),
+    /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("span", { children: [
       "面 ",
       String(props.event?.surface ?? "—"),
       " · view ",
       String(props.event?.target?.view ?? "—")
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("span", { children: [
+    /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("span", { children: [
       "会话 ",
       short(String(props.event?.sessionId ?? ""))
     ] })
@@ -1098,10 +1303,10 @@ var VIEW_STYLES = `
 `;
 
 // src/client/selection-dock.tsx
-var import_react5 = require("react");
+var import_react6 = require("react");
 
 // src/client/selection-store.ts
-var import_react4 = require("react");
+var import_react5 = require("react");
 var API = "/agentic";
 var EMPTY = { sessionId: null, surface: null, items: [] };
 var mirror = EMPTY;
@@ -1113,7 +1318,7 @@ function publish(next) {
   for (const listener of listeners) listener();
 }
 function useSelectionMirror() {
-  return (0, import_react4.useSyncExternalStore)(
+  return (0, import_react5.useSyncExternalStore)(
     (listener) => {
       listeners.add(listener);
       return () => {
@@ -1147,7 +1352,7 @@ async function saveSelection(ownerSessionId, surface, items) {
   const response = await fetch(`${API}/selection`, {
     method: "POST",
     credentials: "same-origin",
-    headers: { "content-type": "application/json", "x-agentic-protocol": "3" },
+    headers: { "content-type": "application/json", "x-agentic-protocol": String(PROTOCOL_VERSION) },
     body: JSON.stringify({ sessionId: ownerSessionId, surface, items })
   });
   const body = await response.json().catch(() => null);
@@ -1163,11 +1368,11 @@ async function saveSelection(ownerSessionId, surface, items) {
 }
 
 // src/client/selection-dock.tsx
-var import_jsx_runtime6 = require("react/jsx-runtime");
+var import_jsx_runtime7 = require("react/jsx-runtime");
 function SelectionDock(props) {
   const mirror2 = useSelectionMirror();
-  const [busy, setBusy] = (0, import_react5.useState)(false);
-  const [note, setNote] = (0, import_react5.useState)(null);
+  const [busy, setBusy] = (0, import_react6.useState)(false);
+  const [note2, setNote] = (0, import_react6.useState)(null);
   const sessionId = typeof props.session?.sessionId === "string" ? props.session.sessionId : "";
   const active = mirror2.sessionId !== null && mirror2.items.length > 0 && mirror2.sessionId === sessionId;
   async function submit(items) {
@@ -1185,15 +1390,15 @@ function SelectionDock(props) {
     }
   }
   if (!active) return null;
-  return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "hw-dock", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("span", { className: "hw-chips-label", children: [
+  return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "hw-dock", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("span", { className: "hw-chips-label", children: [
       "已加入对话 · ",
       mirror2.items.length,
       " 项"
     ] }),
-    mirror2.items.map((item) => /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("span", { className: "hw-chip", title: item.id, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { children: item.label }),
-      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+    mirror2.items.map((item) => /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("span", { className: "hw-chip", title: item.id, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { children: item.label }),
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
         "button",
         {
           type: "button",
@@ -1205,20 +1410,20 @@ function SelectionDock(props) {
         }
       )
     ] }, item.id)),
-    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("button", { type: "button", className: "hw-chip-clear", disabled: busy, onClick: () => void submit([]), children: "清空" }),
-    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "hw-dock-note", children: note ?? "随下一条消息带入 · 选中是指向，不是事实" })
+    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("button", { type: "button", className: "hw-chip-clear", disabled: busy, onClick: () => void submit([]), children: "清空" }),
+    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "hw-dock-note", children: note2 ?? "随下一条消息带入 · 选中是指向，不是事实" })
   ] });
 }
 
 // src/client/session.ts
-var import_react6 = require("react");
+var import_react7 = require("react");
 var REFERENCE_SOURCE = "helloWorkspace";
 function useSessionReference(ctx, sessionId, onError) {
-  const [reference, setReference] = (0, import_react6.useState)(null);
-  const live = (0, import_react6.useRef)(null);
-  const stepping = (0, import_react6.useRef)([]);
-  const drainable = (0, import_react6.useRef)([]);
-  (0, import_react6.useEffect)(() => {
+  const [reference, setReference] = (0, import_react7.useState)(null);
+  const live = (0, import_react7.useRef)(null);
+  const stepping = (0, import_react7.useRef)([]);
+  const drainable = (0, import_react7.useRef)([]);
+  (0, import_react7.useEffect)(() => {
     const client = ctx;
     if (!client || sessionId === null) {
       const previous2 = live.current;
@@ -1244,7 +1449,7 @@ function useSessionReference(ctx, sessionId, onError) {
       });
     }
   }, [sessionId, ctx, onError]);
-  (0, import_react6.useEffect)(() => {
+  (0, import_react7.useEffect)(() => {
     const ready = drainable.current.splice(0);
     drainable.current = stepping.current;
     stepping.current = [];
@@ -1253,7 +1458,7 @@ function useSessionReference(ctx, sessionId, onError) {
       for (const ref of ready) releaseQuietly(ref);
     }, 0);
   });
-  (0, import_react6.useEffect)(
+  (0, import_react7.useEffect)(
     () => () => {
       const final = live.current;
       live.current = null;
@@ -1272,12 +1477,11 @@ function releaseQuietly(reference) {
 }
 
 // src/client/index.tsx
-var import_jsx_runtime7 = require("react/jsx-runtime");
+var import_jsx_runtime8 = require("react/jsx-runtime");
 var name = "agenticui-workspace";
 var inject = ["slots", "layout", "sessions"];
 var PANEL_ID = "agenticui-workspace";
 var API2 = "/agentic";
-var VERSION = 3;
 var CSS_TAG = "dsh-agenticui-workspace";
 var clientCtx = null;
 var SHELL_STYLES = `
@@ -1303,24 +1507,26 @@ var SHELL_STYLES = `
 @media (max-width: 1180px) { .hw-left { width: 300px; } }
 `;
 function WorkspacePanel(props) {
-  const [mode, setMode] = (0, import_react7.useState)("visual");
-  return /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(SessionPanel, { ...props, mode, setMode }, mode);
+  const [mode, setMode] = (0, import_react8.useState)("visual");
+  return /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(SessionPanel, { ...props, mode, setMode }, mode);
 }
 function SessionPanel(props) {
   const { mode } = props;
-  const [handshake, setHandshake] = (0, import_react7.useState)(null);
-  const [sessionId, setSessionId] = (0, import_react7.useState)(null);
-  const [sessionNote, setSessionNote] = (0, import_react7.useState)(null);
-  const [navigation, setNavigate] = (0, import_react7.useState)(null);
+  const [handshake, setHandshake] = (0, import_react8.useState)(null);
+  const [sessionId, setSessionId] = (0, import_react8.useState)(null);
+  const connection = (0, import_react8.useRef)(null);
+  const [taskNav, setTasks] = (0, import_react8.useState)(null);
+  const [sessionNote, setSessionNote] = (0, import_react8.useState)(null);
+  const [navigation, setNavigate] = (0, import_react8.useState)(null);
   const selection = useSelectionMirror();
-  const [log, setLog] = (0, import_react7.useState)([]);
+  const [log, setLog] = (0, import_react8.useState)([]);
   const navigate = navigation?.sessionId === sessionId ? navigation : null;
-  const addLog = (0, import_react7.useCallback)((line) => {
+  const addLog = (0, import_react8.useCallback)((line) => {
     setLog((previous) => [line, ...previous].slice(0, 6));
   }, []);
-  const noteSession = (0, import_react7.useCallback)((message) => setSessionNote(message), []);
+  const noteSession = (0, import_react8.useCallback)((message) => setSessionNote(message), []);
   const reference = useSessionReference(clientCtx, sessionId, noteSession);
-  (0, import_react7.useEffect)(() => {
+  (0, import_react8.useEffect)(() => {
     let cancelled = false;
     void (async () => {
       try {
@@ -1328,14 +1534,14 @@ function SessionPanel(props) {
         const status = await response.json().catch(() => null);
         if (cancelled) return;
         const next = {
-          ok: status?.ok === true && status.protocolVersion === VERSION,
+          ok: status?.ok === true && status.protocolVersion === PROTOCOL_VERSION,
           version: typeof status?.protocolVersion === "number" ? status.protocolVersion : null,
           namespace: typeof status?.namespace === "string" ? status.namespace : null,
           surfaces: typeof status?.surfaceCount === "number" ? status.surfaceCount : 0
         };
         setHandshake(next);
         if (!next.ok) {
-          setSessionNote("无法连接工作台，请检查服务并确认两端使用协议 v3");
+          setSessionNote("无法连接工作台，请检查服务并确认两端使用协议 v4");
           return;
         }
         addLog(`握手成功：协议 v${next.version} · ${next.namespace} · ${next.surfaces} 个面`);
@@ -1351,13 +1557,23 @@ function SessionPanel(props) {
       cancelled = true;
     };
   }, [addLog, mode]);
-  (0, import_react7.useEffect)(() => {
+  (0, import_react8.useEffect)(() => {
     if (sessionId === null) return;
     let active = true;
-    const source = new EventSource(`${API2}/events?protocol=${VERSION}&sessionId=${encodeURIComponent(sessionId)}`);
+    setTasks(null);
+    setNavigate(null);
+    const workspace = workspaceConnection(sessionId, {
+      render: setNavigate,
+      focus: setSessionId,
+      tasks: setTasks,
+      error: addLog
+    });
+    connection.current = workspace;
+    const source = new EventSource(`${API2}/events?protocol=${PROTOCOL_VERSION}&sessionId=${encodeURIComponent(sessionId)}`);
     source.onopen = () => {
       if (!active) return;
       addLog("事件流已连（SSE）");
+      workspace.connect(mode === "visual");
       void restoreSelection(sessionId).catch((error) => {
         if (active) addLog(messageOf(error));
       });
@@ -1377,8 +1593,8 @@ function SessionPanel(props) {
         );
         return;
       }
+      workspace.receive(event);
       if (event?.kind !== "navigate") return;
-      setNavigate(event);
       addLog(`收到导航 ${String(event.surface)}`);
     };
     source.onerror = () => {
@@ -1387,10 +1603,11 @@ function SessionPanel(props) {
     };
     return () => {
       active = false;
+      workspace.close();
       source.close();
       resetSelectionMirror();
     };
-  }, [addLog, sessionId]);
+  }, [addLog, sessionId, mode]);
   const Provider = props.SessionProvider;
   const renderFactory = props.renderFactorySlot;
   const sessionReady = Provider !== void 0 && renderFactory !== void 0 && reference !== null;
@@ -1399,34 +1616,43 @@ function SessionPanel(props) {
     selected: selection.sessionId === navigate.sessionId && selection.surface === navigate.surface ? selection.items : [],
     saveSelection: (items) => saveSelection(String(navigate.sessionId ?? ""), String(navigate.surface ?? ""), items)
   };
-  return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "hw-frame", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("section", { className: "hw-left", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("header", { className: "hw-brand", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("strong", { children: "Agentic Workspace" }),
-        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { children: handshake === null ? "握手…" : handshake.ok ? `协议 v${handshake.version} · ${handshake.namespace} · 已安装 ${handshake.surfaces} 个面` : "握手失败" })
+  return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "hw-frame", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("section", { className: "hw-left", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("header", { className: "hw-brand", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("strong", { children: "Agentic Workspace" }),
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { children: handshake === null ? "握手…" : handshake.ok ? `协议 v${handshake.version} · ${handshake.namespace} · 已安装 ${handshake.surfaces} 个面` : "握手失败" })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("nav", { className: "hw-tabs", "aria-label": "工作台会话", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("button", { type: "button", "aria-pressed": mode === "visual", onClick: () => props.setMode("visual"), children: "A · 交互视图" }),
-        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("button", { type: "button", "aria-pressed": mode === "text", onClick: () => props.setMode("text"), children: "B · 仅文字" })
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("nav", { className: "hw-tabs", "aria-label": "工作台会话", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("button", { type: "button", "aria-pressed": mode === "visual", onClick: () => mode === "visual" ? void createSession("visual").then(setSessionId).catch((error) => addLog(messageOf(error))) : props.setMode("visual"), children: "A · 交互视图" }),
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("button", { type: "button", "aria-pressed": mode === "text", onClick: () => props.setMode("text"), children: "B · 仅文字" })
       ] }),
-      mode === "text" ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "hw-idle", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("strong", { children: "文字会话" }),
-        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { children: "此会话仅提供已启用的文字查询工具，结果显示在右侧对话中。" })
-      ] }) : navigate === null ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "hw-idle", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("strong", { children: "等助手把界面转过来" }),
-        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { children: "在右侧会话提问，工具返回的视图会显示在这里。" })
-      ] }) : /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(ViewBoundary, { event: navigate, children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(MountedView, { event: navigate, context: viewContext }) }, navigate.commandId),
-      /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("p", { className: "hw-hint", children: [
+      mode === "visual" && taskNav && /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "grid", gap: 5 }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("strong", { children: [
+          "待办 · ",
+          taskNav.tasks.length
+        ] }),
+        taskNav.tasks.map((task) => /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("button", { onClick: () => connection.current?.choose({ taskId: task.id }), children: task.title }, task.id)),
+        taskNav.continuous ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("button", { onClick: () => connection.current?.choose({ stop: true }), children: "停止连续办理" }) : taskNav.tasks.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("button", { onClick: () => connection.current?.choose({ next: true }), children: "依次办理" })
+      ] }),
+      navigate?.preview && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("button", { onClick: () => connection.current?.back(), children: "返回表单" }),
+      mode === "text" ? /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "hw-idle", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("strong", { children: "文字会话" }),
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { children: "此会话仅提供已启用的文字查询工具，结果显示在右侧对话中。" })
+      ] }) : navigate === null ? /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "hw-idle", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("strong", { children: "等助手把界面转过来" }),
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { children: "在右侧会话提问，工具返回的视图会显示在这里。" })
+      ] }) : /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(ViewBoundary, { event: navigate, children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(MountedView, { event: navigate, context: viewContext }) }, navigate.commandId),
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("p", { className: "hw-hint", children: [
         mode === "visual" && "点击「加入对话」，下一条消息会带上选中的内容。",
-        sessionId && /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("a", { href: `/hello-ui?sessionId=${encodeURIComponent(sessionId)}`, target: "_blank", rel: "noreferrer", children: "在独立页面查看当前会话" })
+        sessionId && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("a", { href: `/hello-ui?sessionId=${encodeURIComponent(sessionId)}`, target: "_blank", rel: "noreferrer", children: "在独立页面查看当前会话" })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("ul", { className: "hw-log", children: log.map((line, index) => /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("li", { children: line }, `${index}`)) }),
-      sessionNote === null ? null : /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { className: "hw-error", children: sessionNote })
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("ul", { className: "hw-log", children: log.map((line, index) => /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("li", { children: line }, `${index}`)) }),
+      sessionNote === null ? null : /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("p", { className: "hw-error", children: sessionNote })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("section", { className: "hw-right", children: sessionReady ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Provider, { session: reference, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("section", { className: "hw-right", children: sessionReady ? /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(Provider, { session: reference, children: [
       props.renderSlot?.("agenticui.workspace.session", {}),
       renderFactory("conversation.content", { variant: "embedded", phase: "active", hero: false })
-    ] }) : /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { className: "hw-wait", children: sessionNote ?? "正在准备会话…" }) })
+    ] }) : /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("p", { className: "hw-wait", children: sessionNote ?? "正在准备会话…" }) })
   ] });
 }
 var CREATE_DELAYS = [0, 150, 300, 600, 1200, 2400];
@@ -1448,7 +1674,7 @@ async function createSession(mode) {
   }
   throw lastError ?? new Error("session create failed");
 }
-var ViewBoundary = class extends import_react7.Component {
+var ViewBoundary = class extends import_react8.Component {
   state = { failed: false };
   static getDerivedStateFromError() {
     return { failed: true };
@@ -1457,15 +1683,15 @@ var ViewBoundary = class extends import_react7.Component {
     void acknowledge(this.props.event, "unavailable");
   }
   render() {
-    return this.state.failed ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(UnknownView, { event: this.props.event }) : this.props.children;
+    return this.state.failed ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(UnknownView, { event: this.props.event }) : this.props.children;
   }
 };
 function MountedView({ event, context }) {
   const matched = viewOf(event);
-  (0, import_react7.useEffect)(() => {
+  (0, import_react8.useEffect)(() => {
     void acknowledge(event, matched ? "applied" : "unavailable");
   }, [event, matched]);
-  return matched ? matched.render(event, context) : /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(UnknownView, { event });
+  return matched ? matched.render(event, context) : /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(UnknownView, { event });
 }
 async function acknowledge(event, status) {
   const { sessionId, commandId } = event;
@@ -1474,7 +1700,7 @@ async function acknowledge(event, status) {
     await fetch(`${API2}/navigate/ack`, {
       method: "POST",
       credentials: "same-origin",
-      headers: { "content-type": "application/json", "x-agentic-protocol": String(VERSION) },
+      headers: { "content-type": "application/json", "x-agentic-protocol": String(PROTOCOL_VERSION) },
       body: JSON.stringify({ sessionId, commandId, status })
     });
   } catch {

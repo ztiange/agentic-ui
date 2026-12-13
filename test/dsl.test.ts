@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { CODES, createAgenticUI, definePlugin, defineView, integer, object, rows, string, strings, nullable, decimal, oneOf } from '../src/index.ts'
+import { CODES, createRuntime, definePlugin, defineTool, integer, object, rows, string, strings, nullable, decimal, oneOf } from '../src/index.ts'
 import { createTestHostPort } from '../src/testing/host.ts'
 import { defineRenderer } from '../src/client.ts'
 
@@ -8,27 +8,29 @@ const output = object({ city: string().required(), days: integer().min(1).max(7)
 
 async function setup() {
   const calls: unknown[] = []
-  const events: unknown[] = []
+  const events: any[] = []
   const port = createTestHostPort()
   const id = await port.session.create({ title: 'DSL', workspace: '' })
   const plugin = definePlugin({
     id: 'demo',
-    surfaces: {
-      forecast: defineView({
-        title: '预报', intent: '测试参数推导', view: 'forecast',
-        input: {
+    tools: [defineTool({
+      id: 'test_ui_demo_forecast', description: '测试参数推导',
+      surface: { kind: 'view', id: 'demo.forecast', rendererId: 'forecast', title: '预报', dataSchema: output },
+      resolver: {
+        input: object({
           city: string().required().maxLength(8).describe('城市'),
           days: integer().min(1).max(7).default(3).describe('天数'),
-        },
+        }),
         output,
         async resolve(params) {
           calls.push(params)
-          return params.city === 'invalid' ? { ...params, days: 8 } : params
+          return { data: params.city === 'invalid' ? { ...params, days: 8 } : params }
         },
-      }),
-    },
+      },
+      toAgent: ({ city }) => ({ city }),
+    })],
   })
-  const ui = createAgenticUI({
+  const ui = createRuntime({
     plugins: [plugin], namespace: 'test', host: port,
     identity: async () => ({ accountId: 'demo' }),
     onEvent: event => events.push(event),
@@ -50,8 +52,8 @@ test('DSL 从同一份声明生成工具、默认值和 resolver 实参', async 
   for (const args of [{ city: ' 上海 ' }, { city: '上海', days: 7 }]) {
     const result = await app.invoke(args)
     assert.equal(result.data.surface, 'demo.forecast')
-    assert.equal(result.data.target.view, 'forecast')
-    assert.deepEqual(result.data.target.params, app.calls.at(-1))
+    assert.equal(app.events.at(-1).target.view, 'forecast')
+    assert.deepEqual(app.events.at(-1).target.params, app.calls.at(-1))
   }
   assert.deepEqual(app.calls, [{ city: '上海', days: 3 }, { city: '上海', days: 7 }])
   assert.equal(app.events.length, 2)
@@ -98,13 +100,13 @@ test('rows 严格校验长度和逐项契约，拒绝未声明字段与非法范
   assert.throws(() => object({ list: rows(output, 2, 1) }), /数组长度范围/)
 })
 
-test('未经过类型检查的插件也不能在缺少 summary 时注册配套查询', () => {
-  assert.throws(() => defineView({
-    title: '示例', intent: '测试', input: {}, output, view: 'invalid',
-    // @ts-expect-error 模拟普通 JavaScript 插件
-    query: { name: 'test_query', description: '查询' },
-    resolve: () => ({ city: '上海', days: 3 }),
-  }), /summary/)
+test('模型投影只保留显式选择的字段', async t => {
+  const app = await setup()
+  t.after(app.dispose)
+  const result = await app.invoke({ city: '上海' })
+  assert.equal(result.data.city, '上海')
+  assert.equal(result.data.days, undefined)
+  assert.equal(result.data.target, undefined)
 })
 
 test('字符串数组、可空小数与枚举在浏览器和服务端共用严格契约', () => {

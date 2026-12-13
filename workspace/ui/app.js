@@ -1,11 +1,10 @@
 import { createViewRegistry, el, VIEW_STYLES } from '../render/views.mjs'
-import { DEMO_UTTERANCES, VIEWS } from '../build/views.js'
+import { DEMO_UTTERANCES, VIEWS, workspaceConnection, PROTOCOL_VERSION as VERSION } from '../build/views.js'
 
 const dev = document.body.dataset.mode === 'dev'
 const views = createViewRegistry(VIEWS)
 const $ = id => document.getElementById(id)
 const stage = $('stage')
-const VERSION = 3
 let active
 document.head.append(el('style', '', VIEW_STYLES))
 
@@ -36,7 +35,7 @@ function note(text, error = false) {
 function connection(session, connected) {
   if (active !== session) return
   session.connected = connected
-  $('status').textContent = connected ? '事件流已连 · v3' : '等待事件流连接'
+  $('status').textContent = connected ? '事件流已连 · v' + VERSION : '等待事件流连接'
   $('status').dataset.connected = String(connected)
   if (dev) {
     const disabled = !connected || session.busy || !session.specs?.length
@@ -65,7 +64,7 @@ function configure(session, name, defaults = {}) {
     input.required = spec.parameters.required?.includes(key) ?? false
     const value = defaults[key] ?? field.default
     input.value = value === undefined ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value)
-    input.placeholder = field.type === 'array' ? 'JSON 数组' : input.required ? '必填' : '可选'
+    input.placeholder = field.type === 'object' ? '{"note":"建议内容"}' : field.type === 'array' ? 'JSON 数组' : input.required ? '必填' : '可选'
     label.append(input)
     $('args').append(label)
   }
@@ -110,7 +109,8 @@ function controls(session) {
       const { result } = await request('/dev/tool', { name, args, sessionId: session.id })
       if (session !== active) return
       if (result.status !== 'ok') throw new Error(result.message)
-      if (spec.kind === 'read') {
+      if (result.data?.status === 'proposed') note('请在表单核对建议')
+      else if (spec.kind === 'read') {
         $('answer').textContent = result.data?.summary ?? JSON.stringify(result.data, null, 2)
         $('answer').hidden = false
         stage.querySelector('.idle')?.remove()
@@ -162,6 +162,14 @@ function selection(session, event) {
 
 async function navigate(session, event) {
   session.event = event
+  document.getElementById('back')?.remove()
+  if (!event) { views.clear(stage); stage.replaceChildren(); return }
+  if (event.preview) {
+    const back = el('button', '', '返回表单')
+    back.id = 'back'
+    back.onclick = () => session.workspace.back()
+    stage.before(back)
+  }
   if (dev) $('answer').hidden = true
   let status = 'unavailable'
   try {
@@ -175,6 +183,7 @@ async function navigate(session, event) {
       stage.append(el('div', 'fallback', event.target.params.summary))
     }
   }
+  if (!event.commandId) return
   try {
     await request('/agentic/navigate/ack', { sessionId: session.id, commandId: event.commandId, status })
     if (session !== active || session.event !== event) return
@@ -190,6 +199,9 @@ async function navigate(session, event) {
 async function openSession(id, mode) {
   // 每次切换都生成新对象。A → B → A 时，第一次 A 的迟到响应也不能更新当前面板。
   active?.source?.close()
+  active?.workspace?.close()
+  $('back')?.remove()
+  $('tasks')?.replaceChildren()
   const session = { id, mode, connected: false }
   active = session
   views.clear(stage)
@@ -211,7 +223,7 @@ async function openSession(id, mode) {
   stage.append(idle)
   try {
     const query = '?sessionId=' + encodeURIComponent(id)
-    await request('/agentic/surfaces' + query)
+    const { surfaces } = await request('/agentic/surfaces' + query)
     if (active !== session) return
     if (dev) {
       const tools = await request('/dev/tools' + query)
@@ -220,11 +232,30 @@ async function openSession(id, mode) {
       controls(session)
       connection(session, false)
     }
+    session.workspace = workspaceConnection(id, {
+      render: event => void navigate(session, event),
+      error: log,
+      focus: target => void openSession(target, mode),
+      tasks: ({ tasks, continuous }) => {
+        if (!dev) return
+        const node = $('tasks')
+        node.replaceChildren(el('h2', '', '待办 · ' + tasks.length))
+        function add(title, params) {
+          const button = el('button', '', title)
+          button.onclick = () => session.workspace.choose(params)
+          node.append(button)
+        }
+        for (const task of tasks) add(task.title, { taskId: task.id })
+        if (continuous) add('停止连续办理', { stop: true })
+        else if (tasks.length) add('依次办理', { next: true })
+      },
+    })
     const source = new EventSource('/agentic/events' + query + '&protocol=' + VERSION)
     session.source = source
     source.onopen = () => {
       if (session !== active) return
       connection(session, true)
+      session.workspace.connect(dev && surfaces.some(s => s.id === 'ticket.detail'))
       log('事件流已连 · ' + id)
       // 先订阅再读快照，避免在切换和断线期间丢失引用变化。
       const previous = session.selection
@@ -240,7 +271,7 @@ async function openSession(id, mode) {
       if (session !== active) return
       const event = JSON.parse(message.data)
       if (event.sessionId !== id) return
-      if (event.kind === 'navigate') void navigate(session, event)
+      session.workspace.receive(event)
       if (event.kind === 'selection-changed') {
         selection(session, event)
         log('selection-changed · ' + event.items.length + ' 项')

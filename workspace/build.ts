@@ -5,7 +5,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 import type { Renderer } from '../src/client.ts'
-import { collectPlugins } from '../src/plugin.ts'
+import { collectPlugins } from '../src/runtime/catalog.ts'
 import { loadPlugins } from './catalog.ts'
 
 const here = new URL('./', import.meta.url)
@@ -18,8 +18,8 @@ export async function browserBundle(options: BuildOptions) {
   })
   for (const path of Object.keys(metafile.inputs)) {
     if (/(^|\/)plugins\/[^/]+\/(?!client(?:\/|\.tsx?$)|schema\.ts$|.*\.tsx$|.*\.client\.ts$|view\.mjs$)/.test(path) ||
-        /(^|\/)src\/((index|runtime|host|http|plugin|dsl|invariants)\.ts$|workflow\/)/.test(path) ||
-        /(^|\/)workspace\/(run|compose|catalog|build)\.ts$/.test(path)) {
+        /(^|\/)src\/((index|runtime|http|plugin|invariants)\.ts$|task-driver\.ts|runtime\/)/.test(path) ||
+        /(^|\/)workspace\/(run|compose|catalog|build|tasks|mock-tickets)\.ts$/.test(path)) {
       throw new Error(`浏览器禁止引入服务端模块 ${path}`)
     }
   }
@@ -36,19 +36,18 @@ export async function browserBundle(options: BuildOptions) {
 export async function generateRegistry(workspace = here) {
   const createPlugins = await loadPlugins(workspace)
   const plugins = createPlugins({ root: fileURLToPath(new URL('../', workspace)) })
-  collectPlugins(plugins)
+  const catalog = collectPlugins(plugins)
   const imports: string[] = []
   const entries: string[] = []
-  const legacy: string[] = []
   const owners = new Map<string, string>()
-  for (const { id, renderers } of plugins) {
-    if (!renderers || !Object.keys(renderers).length) throw new Error(`插件 ${id} 未声明视图`)
+  for (const { id } of plugins) {
+    const renderers = Object.fromEntries(catalog.renderers.get(id)!)
+    if (!Object.keys(renderers).length) continue
     const typed: string[] = []
-    for (const [view, schema] of Object.entries(renderers)) {
+    for (const view of Object.keys(renderers)) {
       if (owners.has(view)) throw new Error(`视图 ${view} 重名，归属 ${owners.get(view)} 和 ${id}`)
       owners.set(view, id)
-      if (schema) typed.push(view)
-      else legacy.push(view)
+      typed.push(view)
     }
     if (!typed.length) continue
     const dir = `../plugins/${id}`
@@ -64,7 +63,6 @@ export async function generateRegistry(workspace = here) {
     ...imports,
     'export const groups: Record<string, Renderer[]> = {', ...entries, '}',
     'export const renderers = Object.values(groups).flat()',
-    `export const legacy: string[] = ${JSON.stringify(legacy)}`,
   ].join('\n') + '\n'
 
   // 执行客户端声明来比对两端契约，不挂载组件，也不执行 resolver。
@@ -76,25 +74,26 @@ export async function generateRegistry(workspace = here) {
   const { groups }: { groups: Record<string, Renderer[]> } =
     await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'))
   for (const plugin of plugins) {
+    const declared = catalog.renderers.get(plugin.id)!
     const clients = groups[plugin.id] ?? []
     const matched = new Set<string>()
     for (const renderer of clients) {
       const view = renderer.id
       if (matched.has(view)) throw new Error(`插件 ${plugin.id} 重复注册视图 ${view}`)
-      const output = plugin.renderers?.[view]
+      const output = declared.get(view)
       if (!output) throw new Error(`插件 ${plugin.id} 未声明视图 ${view}`)
       if (typeof renderer.render !== 'function' || !isDeepStrictEqual(output.fields, renderer.schema?.fields)) {
         throw new Error(`插件 ${plugin.id} 的视图 ${view} 输出契约不一致`)
       }
       for (const example of renderer.examples) {
-        const surface = plugin.surfaces.find(item => item.id === example.surfaceId)
-        if (!surface?.inputSchema) throw new Error(`插件 ${plugin.id} 的示例引用了未声明的面 ${example.surfaceId}`)
-        if (example.queryTool && example.queryTool !== surface.queryTool) throw new Error(`示例查询工具与 ${surface.id} 不符`)
-        surface.inputSchema.parse(example.args)
+        const tool = plugin.tools.find(item => item.surface?.id === example.surfaceId && item.surface.rendererId === view)
+        if (!tool) throw new Error(`插件 ${plugin.id} 的示例引用了未声明的面 ${example.surfaceId}`)
+        if (example.queryTool && !plugin.tools.some(t => !t.surface && t.id === example.queryTool && t.resolver === tool.resolver)) throw new Error(`示例查询工具与 ${example.surfaceId} 不符`)
+        tool.resolver.input.parse(example.args)
       }
       matched.add(view)
     }
-    for (const [view, schema] of Object.entries(plugin.renderers ?? {})) {
+    for (const [view, schema] of declared) {
       if (schema && !matched.has(view)) throw new Error(`插件 ${plugin.id} 缺少视图 ${view}`)
     }
   }

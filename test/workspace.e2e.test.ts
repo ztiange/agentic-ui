@@ -1,6 +1,6 @@
 /**
  * workspace 端到端：用户说「看下最新的上证指数」→ 模型调 `greet_ui_market_quotes`
- * → 界面被导航到行情面。hello-world、weather、quotes 与 files 四个插件在这里组合，框架不认具体插件。
+ * → 界面被导航到行情面。hello-world、weather、quotes 、files 和 tickets 五个插件在这里组合，框架不认具体插件。
  *
  * 两层断言，各管各的：
  *
@@ -13,7 +13,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { CODES, createAgenticUI } from '../src/index.ts'
+import { CODES, createRuntime } from '../src/index.ts'
 import { createTestHostPort } from '../src/testing/host.ts'
 import { createDemoDomain } from '../workspace/compose.ts'
 import {
@@ -42,14 +42,13 @@ async function startWorld(options: { loadQuotes: DemoDomainOptions['loadQuotes']
   const domain = createDemoDomain({ loadQuotes: options.loadQuotes })
   const port = createTestHostPort()
   const events: any[] = []
-  const host = createAgenticUI({
+  const host = createRuntime({
     ...domain,
     host: port,
     onEvent: (event) => {
       events.push(event)
     },
   })
-  await host.ready
   const dispose = host.mount()
   const { url, close } = await port.listen()
   const sessionId = await port.session.create({ title: '行情会话', workspace: WORKSPACE })
@@ -187,7 +186,7 @@ test('登记派生：行情面是一个带数组参数的工具，形状与提�
     // 4. 检查：UI 读到的面与当前清单一致，提示段也带上了这个工具
     assert.deepEqual(
        (surfaces.body.surfaces as any[]).map((surface) => surface.id),
-      app.domain.plugins.flatMap(plugin => plugin.surfaces.map(surface => surface.id)),
+      app.host.surfaces.map(surface => surface.id),
     )
     assert.match(prompt, /greet_ui_market_quotes/)
   } finally {
@@ -325,7 +324,7 @@ test('Hello 两个面复用同一视图，缺姓名不导航，未登记的工�
     // 4. 尝试一个名字相近但没登记的工具 → 应被拒绝：助手不能凭空发明界面
     const unknown = await app.host.executeTool('greet_ui_market_quote', {}, { sessionId: app.sessionId })
     assert.equal(unknown.status, 'error')
-    assert.equal(unknown.code, CODES.unknownSurface)
+    assert.equal(unknown.code, CODES.unknownTool)
   } finally {
     await app.stop()
   }

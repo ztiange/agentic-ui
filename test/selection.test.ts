@@ -10,10 +10,10 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { CODES, createAgenticUI } from '../src/index.ts'
+import { CODES, createRuntime } from '../src/index.ts'
 import { createTestHostPort } from '../src/testing/host.ts'
 import { createDemoDomain } from '../workspace/compose.ts'
-import { WORKSPACE, callJson, startHello } from './support/hello.ts'
+import { WORKSPACE, callJson } from './support/hello.ts'
 
 /** 声明了 selection 的面（files 插件：noun=文件，max=20）。 */
 const SURFACE = 'files.browse'
@@ -26,14 +26,13 @@ async function startWorld() {
   const domain = createDemoDomain()
   const port = createTestHostPort()
   const events: any[] = []
-  const host = createAgenticUI({
+  const host = createRuntime({
     ...domain,
     host: port,
     onEvent: (event) => {
       events.push(event)
     },
   })
-  await host.ready
   const dispose = host.mount()
   const { url, close } = await port.listen()
   const sessionId = await port.session.create({ title: '选中会话', workspace: WORKSPACE })
@@ -265,12 +264,12 @@ test('控制字符抹成空格、按 id 去重保序、label 缺省用 id', asyn
   assert.deepEqual(listLines, ['- a b.mjs（/proj/a b.mjs）', '- c.mjs（/proj/c.mjs）'])
 })
 
-test('工作流 prompt 段顺序：选中段排在任务段之后（9200 > 9100）', async (t) => {
-  const world = await startHello()
+test('选中段排在主题上下文之后（9200 > 9100）', async (t) => {
+  const world = await startWorld()
   t.after(world.stop)
 
   const sections = world.host.promptSections()
-  const task = sections.find((section) => section.name.endsWith(':task-context'))
+  const task = sections.find((section) => section.name.endsWith(':context'))
   const selection = sections.find((section) => section.name.endsWith(':selection-context'))
   assert.ok(task !== undefined)
   assert.ok(selection !== undefined)

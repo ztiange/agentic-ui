@@ -15,13 +15,17 @@ test('DSH 只给服务端创建的演示 Agent 安装工具、限制和提示段
   const listeners = new Map<string, Function>()
   const disposers: Function[] = []
   const tools: string[] = []
+  const navigation = new Map<string, Function>()
   const prompts: string[] = []
   const restrictions: string[][] = []
   const agentCreated = (id: string) => listeners.get('agent/created')!({
     agent: { session: { id }, ctx: {
       effect: (install: Function) => install(),
       tools: {
-        register: (spec: { name: string }) => tools.push(spec.name),
+        register: (spec: { name: string, execute: Function }) => {
+          tools.push(spec.name)
+          if (spec.name === 'open_pending_tasks') navigation.set(id, spec.execute)
+        },
         restrict: ({ allow }: { allow: string[] }) => restrictions.push(allow),
       },
       systemPrompt: { section: (spec: { name: string }) => prompts.push(spec.name) },
@@ -76,12 +80,12 @@ test('DSH 只给服务端创建的演示 Agent 安装工具、限制和提示段
   assert.equal(attempts, 2)
   agentCreated('another')
   const { createDemoDomain } = await import('../workspace/compose.ts')
-  const { createAgenticUI } = await import('../src/index.ts')
+  const { createRuntime } = await import('../src/index.ts')
   const { createTestHostPort } = await import('../src/testing/host.ts')
-  const expected = createAgenticUI({ ...createDemoDomain(), host: createTestHostPort() })
-  assert.deepEqual(tools, expected.toolSpecs().map(spec => spec.name))
+  const expected = createRuntime({ ...createDemoDomain(), host: createTestHostPort() })
+  assert.deepEqual(tools, [...expected.toolSpecs().map(spec => spec.name), 'open_pending_tasks'])
   assert.ok(tools.includes('greet_ui_hello_person'))
-  assert.deepEqual(prompts, ['greet:surfaces', 'greet:selection-context'])
+  assert.deepEqual(prompts, ['greet:surfaces', 'greet:context', 'greet:selection-context'])
   assert.equal(restrictions.length, 1)
   assert.equal((await enroll(true, 'POST', '?mode=unknown')).status, 400)
   const before = tools.length
@@ -105,6 +109,15 @@ test('DSH 只给服务端创建的演示 Agent 安装工具、限制和提示段
   assert.equal(read(one.sessionId), 200)
   assert.equal(read(one.sessionId, false), 403)
   assert.equal(read('ordinary'), 403)
+  const start = navigation.get(one.sessionId)!
+  assert.equal((await start({}, { agent: { session: { id: second.sessionId } } })).status, 'error')
+  const prior = tools.length
+  const exec = { agent: { session: { id: one.sessionId } } }
+  assert.equal((await start({}, exec)).status, 'ok')
+  assert.deepEqual(tools.slice(prior), ['greet_ui_weather_forecast', 'ticket_open', 'open_pending_tasks'])
+  assert.equal(navigation.has(second.sessionId!), false)
+  assert.equal((await start({}, exec)).status, 'ok')
+  assert.equal(attempts, 4, '重复导航应复用同一条 DSH 会话')
   for (const dispose of disposers.reverse()) dispose()
   assert.equal(routes.size, 0)
 })

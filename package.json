@@ -3,9 +3,12 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Agentic UI：界面登记与派生、宿主端口、领域适配器、线协议 v3 与不变量检查器，附可运行 demo",
+  "description": "Agentic UI 会话运行时、插件契约与可选任务驱动",
   "exports": {
     ".": "./src/index.ts",
+    "./plugin": "./src/plugin.ts",
+    "./runtime": "./src/runtime.ts",
+    "./task-driver": "./src/task-driver.ts",
     "./client": "./src/client.ts",
     "./schema": "./src/schema.ts",
     "./testing": "./src/testing/host.ts"
@@ -14,12 +17,12 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "test": "node --test 'test/*.test.ts'",
+    "test": "node --test 'test/*.test.ts' 'design/agentic-ui/examples/*.test.ts'",
     "build": "node workspace/build.ts",
     "typecheck": "npm run build && tsc -p tsconfig.json --noEmit",
     "demo": "node workspace/run.ts",
     "demo:dsh": "dsh --profile agentic-ui --host 127.0.0.1 --port 3083",
-    "demo:tickets": "node test/fixtures/tickets/run.ts"
+    "demo:tickets": "node workspace/run.ts"
   },
   "devDependencies": {
     "@types/node": "22.20.7",

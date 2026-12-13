@@ -1,6 +1,6 @@
 import { lstat, readdir, realpath } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { AgenticError, CODES } from '../../src/index.ts'
+import { AgenticError, CODES } from '../../src/protocol.ts'
 import { MAX_ENTRIES, type FileEntry } from './schema.ts'
 
 const SKIP_DIRS = new Set(['node_modules', '.git', 'target', 'dist', 'build'])

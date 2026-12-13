@@ -1,4 +1,6 @@
-# Agentic UI 顺序图（按现码）
+# Agentic UI 顺序图（v3）
+
+> 历史设计，保留原有示例供对照。当前实现请阅读[三模块设计](modules.md)和[v4 运行说明](../../README.md)。
 
 更新于 2026-12-13。范围：本仓库（`agentic-ui/`）的现码，重点是 workspace 组合根下的两条运行路径。
 事实与形状的权威仍是 [agentic-ui/README.md](../../README.md)；本文只回答「谁在什么时候调谁」，

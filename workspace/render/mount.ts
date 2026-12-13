@@ -2,13 +2,11 @@
 import type { ViewContext } from '../../src/client.ts'
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
-import { legacy, renderers } from '../build/registry.ts'
-import { legacyViews, legacyExamples } from '../views.mjs'
+import { renderers } from '../build/registry.ts'
 
-export const DEMO_UTTERANCES = [...renderers.flatMap(renderer => renderer.examples), ...legacyExamples]
+export const DEMO_UTTERANCES = [...renderers.flatMap(renderer => renderer.examples)]
 
 export const VIEWS = [
-  ...legacyViews.filter(view => legacy.includes(view.name)),
   ...renderers.map(renderer => ({
     name: renderer.id,
     render(event: Parameters<typeof renderer.render>[0], context: ViewContext) {
@@ -30,3 +28,7 @@ export const VIEWS = [
     },
   })),
 ]
+
+export { workspaceConnection } from './workspace.ts'
+
+export { PROTOCOL_VERSION } from '../../src/protocol.ts'

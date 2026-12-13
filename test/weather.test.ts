@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { CODES, createAgenticUI } from '../src/index.ts'
+import { CODES, createRuntime } from '../src/index.ts'
 import { createTestHostPort } from '../src/testing/host.ts'
 import createWeatherPlugin from '../plugins/weather/plugin.ts'
 import { fixtureForecast } from '../plugins/weather/fixture.ts'
@@ -17,7 +17,7 @@ async function start(load: (input: Request) => Promise<unknown> = fixtureForecas
   const port = createTestHostPort({
     policyFor: id => id === 's-1' ? { tools: 'all' } : id === 's-2' ? { tools: [query] } : null,
   })
-  const ui = createAgenticUI({
+  const ui = createRuntime({
     namespace: 'greet', identity: async () => ({ accountId: 'demo' }), host: port,
     plugins: [createWeatherPlugin({ load: input => { calls.push(input); return load(input) } })],
     onEvent: e => events.push(e),
@@ -101,7 +101,7 @@ test('A 的查询延迟完成，B 的事件流不受影响，重连 A 后只消�
 
   async function subscribe(id: string) {
     const controller = new AbortController()
-    const response = await fetch(url + ui.routes.events + '?protocol=3&sessionId=' + id, { signal: controller.signal })
+    const response = await fetch(url + ui.routes.events + '?protocol=4&sessionId=' + id, { signal: controller.signal })
     assert.equal(response.status, 200)
     const reader = response.body!.getReader()
     const state = { buffer: '' }

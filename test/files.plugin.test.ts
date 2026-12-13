@@ -11,7 +11,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, writeFile, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { FILES_SURFACE, FILES_SURFACE_ID, createFilesPlugin } from '../plugins/files/plugin.ts'
+import { FILES_SURFACE_ID, createFilesPlugin } from '../plugins/files/plugin.ts'
 
 /**
  * 造一棵临时目录树：
@@ -34,14 +34,11 @@ async function makeTree() {
 
 async function resolve(root: string, params: Record<string, unknown> = {}): Promise<Record<string, any>> {
   const plugin = createFilesPlugin({ root })
-  return  (plugin.resolveTarget({
-    sessionId: 's-1',
-    surface: FILES_SURFACE,
-    params,
-    binding: null,
-    detail: null,
-  }) as Record<string, any>)
+  const { resolver } = plugin.tools[0]
+  return (await resolver.resolve(resolver.input.parse(params), { actorId: 'test' })).data
 }
+
+const FILES_SURFACE = createFilesPlugin().tools[0].surface!
 
 test('files：列目录，目录在前、文件带大小与修改时间（UC：只读浏览）', async () => {
   const root = await makeTree()
@@ -50,21 +47,20 @@ test('files：列目录，目录在前、文件带大小与修改时间（UC：�
     const target = await resolve(root, { path: 'src' })
 
     // 2. 目标是 pages/files 面，view 名固定
-    assert.equal(target.kind, 'page')
-    assert.equal(target.view, 'files')
-    assert.equal(target.params.path, 'src')
+    assert.equal(FILES_SURFACE.rendererId, 'files')
+    assert.equal(target.path, 'src')
 
     // 3. 目录在前（sub），文件按名排序（a.mjs、b.tsx），node_modules 不在 src 下不受影响
-    const names = target.params.entries.map(( entry: any) => entry.name)
+    const names = target.entries.map(( entry: any) => entry.name)
     assert.deepEqual(names, ['sub', 'a.mjs', 'b.tsx'])
-    const file = target.params.entries.find(( entry: any) => entry.name === 'a.mjs')
+    const file = target.entries.find(( entry: any) => entry.name === 'a.mjs')
     assert.equal(file.kind, 'file')
     assert.equal(typeof file.size, 'number')
     assert.match(String(file.modifiedAt), /^\d{4}-\d{2}-\d{2}T/)
     assert.equal(file.rel, 'src/a.mjs')
 
     // 4. rootPath 是绝对根：视图用 rel 拼出「添加到对话」的定位 id，模型据此读文件
-    assert.equal(target.params.rootPath, root)
+    assert.equal(target.rootPath, root)
   } finally {
     await rm(root, { recursive: true, force: true })
   }
@@ -77,9 +73,9 @@ test('files：ext 只过滤文件，目录始终列出（UC：按类型看文件
     const target = await resolve(root, { path: 'src', ext: ['mjs'] })
 
     // 2. 目录 sub 仍在；b.tsx 被滤掉
-    const names = target.params.entries.map(( entry: any) => entry.name)
+    const names = target.entries.map(( entry: any) => entry.name)
     assert.deepEqual(names, ['sub', 'a.mjs'])
-    assert.deepEqual(target.params.ext, ['mjs'])
+    assert.deepEqual(target.ext, ['mjs'])
   } finally {
     await rm(root, { recursive: true, force: true })
   }
@@ -89,9 +85,9 @@ test('files：顶层列目录时默认不列 node_modules（UC：默认列表）
   const root = await makeTree()
   try {
     const target = await resolve(root, {})
-    const names = target.params.entries.map(( entry: any) => entry.name)
+    const names = target.entries.map(( entry: any) => entry.name)
     assert.deepEqual(names, ['src'])
-    assert.equal(target.params.path, '.')
+    assert.equal(target.path, '.')
   } finally {
     await rm(root, { recursive: true, force: true })
   }
@@ -132,8 +128,7 @@ test('files：目录不存在 → 整次失败，不打开空页面（尝试 no-
 
 test('files：面 id 与登记一致，工具名可从命名空间派生', () => {
   assert.equal(FILES_SURFACE.id, FILES_SURFACE_ID)
-  assert.equal(FILES_SURFACE.draft, null)
-  assert.equal(FILES_SURFACE.scope, 'page')
+  assert.equal(FILES_SURFACE.kind, 'view')
 })
 
 test('files：声明可选中文件（添加到对话），上限 20', () => {
@@ -151,9 +146,9 @@ test('files：根目录外的符号链接和绝对路径被拒绝，空目录与
   await assert.rejects(resolve(root, { path: 'link/src' }), /项目根内/)
   await assert.rejects(resolve(root, { path: join(root, 'src') }), /项目根内/)
   await mkdir(join(root, 'empty'))
-  assert.deepEqual((await resolve(root, { path: 'empty' })).params.entries, [])
+  assert.deepEqual((await resolve(root, { path: 'empty' })).entries, [])
   await writeFile(join(root, 'empty', ' a.ts '), '')
-  const file = (await resolve(root, { path: 'empty' })).params.entries[0]
+  const file = (await resolve(root, { path: 'empty' })).entries[0]
   assert.equal(file.name, ' a.ts ')
   assert.equal(file.rel, 'empty/ a.ts ')
 })

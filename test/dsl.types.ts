@@ -1,25 +1,29 @@
 /** npm run typecheck 必须同时验证正常推导和以下错误。 */
-import { defineView, integer, object, rows, string, strings, oneOf, nullable, decimal } from '../src/index.ts'
+import { defineTool, integer, object, rows, string, strings, oneOf, nullable, decimal } from '../src/index.ts'
 import { defineRenderer } from '../src/client.ts'
 
 const output = object({ message: string().required(), count: integer().required() })
-const common = { title: '示例', intent: '测试类型', view: 'demo', output }
-defineView({
+const common = { id: 'demo', description: '示例', toAgent: () => ({}) }
+defineTool({
   ...common,
-  input: { city: string().required(), days: integer().default(7), note: string() },
-  resolve({ city, days, note }) {
-    // @ts-expect-error 缺省值不改变字段类型
-    days.toUpperCase()
-    // @ts-expect-error 非必填字段需要处理 undefined
-    note.toUpperCase()
-    return { message: city.toUpperCase(), count: days + 1 }
+  resolver: {
+    input: object({ city: string().required(), days: integer().default(7), note: string() }),
+    output,
+    resolve({ city, days, note }) {
+      // @ts-expect-error 缺省值不改变字段类型
+      days.toUpperCase()
+      // @ts-expect-error 非必填字段需要处理 undefined
+      note.toUpperCase()
+      return { data: { message: city.toUpperCase(), count: days + 1 } }
+    },
   },
 })
-defineView({
-  ...common,
-  input: {},
-  // @ts-expect-error 输出中的 count 必须是数字
-  resolve: () => ({ message: 'ok', count: '1' }),
+defineTool({
+  ...common, resolver: {
+    input: object({}), output,
+    // @ts-expect-error 输出中的 count 必须是数字
+    resolve: () => ({ data: { message: 'ok', count: '1' } }),
+  },
 })
 defineRenderer({
   id: 'demo',
@@ -35,12 +39,10 @@ integer().default('7')
 // @ts-expect-error 字符串不能设置数值下限
 string().min(2)
 
-defineView({
-  ...common,
-  input: {},
-  // @ts-expect-error 配套文字查询需要输出契约声明必填的字符串 summary
-  query: { name: 'demo_query', description: '查询' },
-  resolve: () => ({ message: 'ok', count: 1 }),
+defineTool({
+  ...common, resolver: { input: object({}), output, resolve: () => ({ data: { message: 'ok', count: 1 } }) },
+  // @ts-expect-error 模型投影只能读取真实返回字段
+  toAgent: data => ({ extra: data.unknown }),
 })
 defineRenderer({
   id: 'table',

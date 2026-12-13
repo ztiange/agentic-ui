@@ -17,7 +17,7 @@
  * 本文件只依赖平台模块表里的 react；所有 `@deepseek-ai/*` 都是 `import type`，
  * 编译期擦除，运行时不需要它们出现在模块表里。
  */
-import { Component, useCallback, useEffect, useState } from 'react'
+import { Component, useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-session-controller/client'
@@ -27,6 +27,8 @@ import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type {} from '@deepseek-ai/dsh-client-ui-slots'
+import { PROTOCOL_VERSION as VERSION } from '../../../../src/protocol.ts'
+import { workspaceConnection, type Navigation } from '../../../render/workspace.ts'
 import { messageOf, short } from './format'
 import { UnknownView, VIEW_STYLES, viewOf } from './views'
 import type { SelectionContext } from './views'
@@ -40,7 +42,6 @@ export const inject = ['slots', 'layout', 'sessions']
 /** 自有主面板的身份；`ctx.layout.selectPanel` 用它把中央区换成这个面板。 */
 const PANEL_ID = 'agenticui-workspace' as MainPanelId
 const API = '/agentic'
-const VERSION = 3
 const CSS_TAG = 'dsh-agenticui-workspace'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
@@ -115,6 +116,8 @@ function SessionPanel(props: WorkspaceProps & {
   const { mode } = props
   const [handshake, setHandshake] = useState<Handshake | null>(null)
   const [sessionId, setSessionId] = useState<string | null>(null)
+  const connection = useRef<ReturnType<typeof workspaceConnection> | null>(null)
+  const [taskNav, setTasks] = useState<Navigation | null>(null)
   const [sessionNote, setSessionNote] = useState<string | null>(null)
   /** 最近一条 navigate 事件：页面由 `views.tsx` 按 view 名画，面板不认具体页面。 */
   const [navigation, setNavigate] = useState<any | null>(null)
@@ -149,7 +152,7 @@ function SessionPanel(props: WorkspaceProps & {
         }
         setHandshake(next)
         if (!next.ok) {
-          setSessionNote('无法连接工作台，请检查服务并确认两端使用协议 v3')
+          setSessionNote('无法连接工作台，请检查服务并确认两端使用协议 v4')
           return
         }
         addLog(`握手成功：协议 v${next.version} · ${next.namespace} · ${next.surfaces} 个面`)
@@ -170,10 +173,17 @@ function SessionPanel(props: WorkspaceProps & {
   useEffect(() => {
     if (sessionId === null) return
     let active = true
+    setTasks(null)
+    setNavigate(null)
+    const workspace = workspaceConnection(sessionId, {
+      render: setNavigate, focus: setSessionId, tasks: setTasks, error: addLog,
+    })
+    connection.current = workspace
     const source = new EventSource(`${API}/events?protocol=${VERSION}&sessionId=${encodeURIComponent(sessionId)}`)
     source.onopen = () => {
       if (!active) return
       addLog('事件流已连（SSE）')
+      workspace.connect(mode === 'visual')
       void restoreSelection(sessionId).catch(error => {
         if (active) addLog(messageOf(error))
       })
@@ -195,8 +205,8 @@ function SessionPanel(props: WorkspaceProps & {
         )
         return
       }
+      workspace.receive(event)
       if (event?.kind !== 'navigate') return
-      setNavigate(event)
       addLog(`收到导航 ${String(event.surface)}`)
     }
     source.onerror = () => {
@@ -205,10 +215,11 @@ function SessionPanel(props: WorkspaceProps & {
     }
     return () => {
       active = false
+      workspace.close()
       source.close()
       resetSelectionMirror()
     }
-  }, [addLog, sessionId])
+  }, [addLog, sessionId, mode])
 
   const Provider = props.SessionProvider
   const renderFactory = props.renderFactorySlot
@@ -242,9 +253,19 @@ function SessionPanel(props: WorkspaceProps & {
         </header>
 
         <nav className="hw-tabs" aria-label="工作台会话">
-          <button type="button" aria-pressed={mode === 'visual'} onClick={() => props.setMode('visual')}>A · 交互视图</button>
+          <button type="button" aria-pressed={mode === 'visual'} onClick={() => mode === 'visual'
+            ? void createSession('visual').then(setSessionId).catch(error => addLog(messageOf(error)))
+            : props.setMode('visual')}>A · 交互视图</button>
           <button type="button" aria-pressed={mode === 'text'} onClick={() => props.setMode('text')}>B · 仅文字</button>
         </nav>
+        {mode === 'visual' && taskNav && <div style={{ display: 'grid', gap: 5 }}>
+          <strong>待办 · {taskNav.tasks.length}</strong>
+          {taskNav.tasks.map(task => <button key={task.id} onClick={() =>
+            connection.current?.choose({ taskId: task.id })}>{task.title}</button>)}
+          {taskNav.continuous ? <button onClick={() => connection.current?.choose({ stop: true })}>停止连续办理</button>
+            : taskNav.tasks.length > 0 && <button onClick={() => connection.current?.choose({ next: true })}>依次办理</button>}
+        </div>}
+        {navigate?.preview && <button onClick={() => connection.current?.back()}>返回表单</button>}
         {mode === 'text' ? (
           <div className="hw-idle"><strong>文字会话</strong><span>此会话仅提供已启用的文字查询工具，结果显示在右侧对话中。</span></div>
         ) : navigate === null ? (

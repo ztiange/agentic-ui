@@ -1,134 +1,120 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { CODES, createAgenticUI, type Surface } from '../src/index.ts'
-import { createTestHostPort } from '../src/testing/host.ts'
-import { createHelloWorldPlugin } from '../plugins/hello-world/plugin.ts'
-import { callJson } from './support/hello.ts'
+import { createRuntime, CODES, defineTool, object, string, type SessionProfile, type ReadContext } from '../src/index.ts'
+import { createTestHostPort, createMemoryStore } from '../src/testing/host.ts'
+import { createDemoDomain } from '../workspace/compose.ts'
+import createWeatherPlugin from '../plugins/weather/plugin.ts'
+import { fixtureForecast } from '../plugins/weather/fixture.ts'
+import { app, stamp, form, open } from './support/runtime.ts'
 
-function setup() {
-  const port = createTestHostPort()
-  const { currentOf, canAccess, policyFor } = port.session
-  const plugin = createHelloWorldPlugin()
-  const options = {
-    namespace: 'greet',
-    identity: async () => ({ accountId: 'alice' }),
-    plugins: [plugin],
-    host: {
-      session: { currentOf, canAccess, policyFor },
-      tools: port.tools,
-      prompt: port.prompt,
-      http: port.http,
-    },
+test('从任务临时预览天气，不传递办理入口，返回后保留草稿', async t => {
+  const a = app(t)
+  const { ws, agent } = await a.task()
+  const weather = a.domain.plugins.find(p => p.id === 'weather')!.tools[1]
+  const fixture = createWeatherPlugin({ load: fixtureForecast }).tools[1]
+  let context: ReadContext | undefined
+  weather.resolver.resolve = async (input, ctx) => {
+    context = ctx
+    return fixture.resolver.resolve(fixture.resolver.input.parse(input), ctx)
   }
-  return { options, plugin, port }
-}
-
-test('只读宿主无需 store 和 session.create，使用已有会话，挂载一次', async t => {
-  const { options, plugin, port } = setup()
-  plugin.readTools = [{
-    name: 'who', description: '当前身份', parameters: {},
-    execute: async (_, ctx) => ctx,
-  }]
-  const id = await port.session.create({ title: '已有会话', workspace: '' })
-  const ui = createAgenticUI(options)
-  await ui.ready
-  t.after(ui.mount())
-  assert.throws(() => ui.mount(), /已经挂载/)
-  assert.deepEqual([...port.inspect.routes.keys()], ['/agentic'])
-  assert.deepEqual([...port.inspect.tools.keys()], ['who', 'greet_ui_hello_world', 'greet_ui_hello_person'])
-  assert.deepEqual(port.inspect.promptSections.map(s => s.name), ['greet:surfaces', 'greet:selection-context'])
-  assert.doesNotMatch(port.renderPrompt(id), /任务|草稿|落锤|draft/)
-  assert.equal(port.renderPrompt('unknown'), '')
-  assert.deepEqual(await port.callTool('who', {}, id), { status: 'ok', data: { accountId: 'alice', sessionId: id } })
-  assert.equal((await port.callTool('greet_ui_hello_world', {}, id)).data.target.view, 'hello')
-  assert.equal((await port.callTool('greet_ui_hello_person', { name: '   ' }, id)).code, CODES.badDraft)
-  assert.equal((await port.callTool('greet_ui_hello_world', { draft: {} }, id)).code, CODES.noDraft)
+  await ws.edit(await stamp(ws), { note: '已签收' })
+  const before = await ws.current()
+  const result = await agent.invoke({ toolId: weather.id, args: { city: '上海' } })
+  assert.equal(result.state, 'dispatched')
+  assert.equal((await ws.current())?.preview, true)
+  assert.equal(context?.entryRef, undefined)
+  await ws.back()
+  assert.deepEqual(await ws.current(), before)
+  await assert.rejects(ws.back(), { code: CODES.staleWorkspace })
 })
 
-test('只读实例及自定义前缀下的 HTTP 路由均不提供工作流能力', async t => {
-  const { options, port } = setup()
-  const ui = createAgenticUI({ ...options, prefix: '/preview/' })
-  const dispose = ui.mount()
-  const { url, close } = await port.listen()
-  t.after(async () => { await dispose(); await close() })
-  for (const key of ['confirm', 'proposeSurface', 'settleProposal', 'lookupSession', 'taskSectionOf']) {
-    assert.equal(key in ui, false)
-  }
-  assert.deepEqual(Object.keys(ui.routes).sort(), ['events', 'navigateAck', 'selection', 'status', 'surfaces'])
-  assert.equal((await callJson(url, ui.routes.status)).body.ready, true)
-  for (const path of ['tasks', 'tasks/id', 'bindings', 'select', 'bind', 'proposals/settle', 'confirm']) {
-    const method = path.startsWith('tasks') || path === 'bindings' ? 'GET' : 'POST'
-    const result = await callJson(url, '/preview/' + path, { method })
-    assert.equal(result.status, 404)
-    assert.equal(result.body.code, CODES.unknownRoute)
-    assert.deepEqual(result.body.data.routes, Object.values(ui.routes))
-  }
-  assert.equal(port.inspect.sessions.size, 0)
+test('漫游会话各自独立，非任务 Scope 同样复用会话并更新上下文', async t => {
+  const a = app(t)
+  const A = await a.direct()
+  const B = await a.free()
+  assert.notEqual(A.ref.sessionId, B.ref.sessionId)
+  assert.equal(await B.ws.current(), null)
+  const spec = { title: '文档', scope: { type: 'doc', id: 'readme' }, profile: a.profile }
+  const doc = await a.runtime.openScoped(spec)
+  assert.equal((await a.runtime.agentFor(doc).invoke(open)).state, 'dispatched')
+  const updated = await a.runtime.openScoped({ ...spec, profile: { context: { title: '更新' }, skills: [], tools: [] } })
+  assert.deepEqual(updated, doc)
+  assert.match(a.host.renderPrompt(doc.sessionId), /更新/)
+  assert.equal(await a.runtime.workspaceFor(updated).current(), null)
+  assert.equal((await a.runtime.agentFor(doc).invoke(open)).state, 'rejected')
 })
 
-test('只读入口拒绝工作流声明和工具重名，注册前失败', () => {
-  const { options, plugin, port } = setup()
-  const surface = plugin.surfaces[0]
-  const invalid: Partial<Surface>[] = [
-    { scope: 'task' }, { scope: 'object' }, { kind: 'form' },
-    { draft: { fields: [] } }, { appliesTo: { taskTypes: ['demo'] } },
-  ]
-  for (const patch of invalid) {
-    plugin.surfaces = [{ ...surface, ...patch }]
-    assert.throws(() => createAgenticUI(options), { code: CODES.badPlugin })
+test('主题存储按账户、工作区与类型隔离，新运行时恢复宿主会话与草稿', async () => {
+  const host = createTestHostPort()
+  const kv = createMemoryStore('storage')
+  const domain = createDemoDomain()
+  const make = (actor: string, workspace: string) => createRuntime({ ...domain,
+    host: { ...host, store: { open: async () => kv } }, workspace, identity: async () => ({ accountId: actor }) })
+  const profile = { tools: ['ticket_open'], context: {}, skills: [] }
+  const spec = { title: '文档', scope: { type: 'doc', id: '1' }, profile, entry: open }
+  const runtime = make('E1001', 'a')
+  const original = await runtime.openScoped(spec)
+  const ws = runtime.workspaceFor(original)
+  await ws.edit(await stamp(ws), { note: '持久草稿' })
+  const later = make('E1001', 'a')
+  const restored = await later.openScoped(spec)
+  assert.deepEqual(restored, original)
+  assert.deepEqual((await form(later.workspaceFor(restored))).draft, { note: '持久草稿' })
+  for (const runtime of [make('E1001', 'b'), make('another', 'a')]) {
+    const ref = await runtime.openScoped({ ...spec, entry: undefined })
+    assert.notEqual(ref.sessionId, original.sessionId)
   }
-  plugin.surfaces = [surface]
-  plugin.readTools = [{
-    name: 'custom_ui_hello_world', description: '冲突', parameters: {}, execute: async () => ({}),
-  }]
-  assert.throws(() => createAgenticUI({ ...options, toolPrefix: 'custom' }), { code: CODES.badPlugin })
-  assert.equal(port.inspect.tools.size + port.inspect.routes.size, 0)
+  const other = await runtime.openScoped({ ...spec, scope: { type: 'project', id: '1' } })
+  assert.notEqual(other.sessionId, original.sessionId)
 })
 
-test('页面解析不读取绑定，错误的导航目标不产生事件', async () => {
-  const { options, plugin, port } = setup()
+for (const surface of [false, true]) test('异步取数期间撤权，结果不派发 · ' + (surface ? '视图' : '文字'), async () => {
+  let allowed = true
   const events: unknown[] = []
-  const id = await port.session.create({ title: '已有会话', workspace: '' })
-  for (const target of [{ kind: 'task' }, { kind: 'object' }, { kind: 'page', view: ' ' }] as const) {
-    plugin.resolveTarget = async ({ binding, detail }) => {
-      assert.equal(binding, null)
-      assert.equal(detail, null)
-      return target
-    }
-    const ui = createAgenticUI({ ...options, onEvent: event => events.push(event) })
-    await assert.rejects(ui.openSurface(id, { surface: 'hello.world' }), { code: CODES.domainError })
-  }
+  const host = createTestHostPort({ policyFor: () => allowed ? { tools: 'all' } : null })
+  const data = object({})
+  const tool = defineTool({
+    id: 'slow', description: '查询',
+    resolver: { input: data, output: data, async resolve() { await Promise.resolve(); allowed = false; return { data: {} } } },
+    surface: surface ? { id: 'demo', kind: 'view', rendererId: 'demo', title: '示例', dataSchema: data } : undefined,
+    toAgent: () => ({}),
+  })
+  const runtime = createRuntime({ host, namespace: 'test', plugins: [{ id: 'demo', tools: [tool] }],
+    identity: async () => ({ accountId: '1' }), onEvent: event => events.push(event) })
+  const ref = await runtime.openFree({ tools: ['slow'], context: {}, skills: [] })
+  const result = await runtime.agentFor(ref).invoke({ toolId: tool.id, args: {} })
+  assert.equal(result.state, 'rejected')
+  assert.equal(result.code, CODES.sessionForbidden)
   assert.deepEqual(events, [])
 })
 
-test('异步查询或视图解析期间撤权，丢弃迟到的结果', async () => {
-  const { options, plugin, port } = setup()
-  const id = await port.session.create({ title: '已有会话', workspace: '' })
-  let enabled = true
-  options.host.session.policyFor = () => enabled ? { tools: 'all' } : null
-  const events: unknown[] = []
-  plugin.readTools = [{
-    name: 'facts', description: '查询', parameters: {},
-    execute: async () => {
-      enabled = false
-      return { value: 'private' }
-    },
-  }]
-  plugin.resolveTarget = async () => {
-    enabled = false
-    return { kind: 'page', view: 'hello' }
-  }
-  const ui = createAgenticUI({ ...options, onEvent: event => events.push(event) })
-  const dispose = ui.mount()
-  try {
-    for (const name of ['facts', 'greet_ui_hello_world']) {
-      enabled = true
-      const result = await port.callTool(name, {}, id)
-      assert.equal(result.code, CODES.sessionForbidden)
-      assert.equal(result.data, null)
-    }
-    assert.deepEqual(events, [])
-  } finally {
-    await dispose()
-  }
+test('无业务动作的本地表单使用常量 Resolver 并可独立建议', async () => {
+  const data = object({})
+  const tool = defineTool({ id: 'local', description: '本地配置',
+    resolver: { input: data, output: data, resolve: () => ({ data: {} }) },
+    surface: { kind: 'form', id: 'options', title: '配置', rendererId: 'options', dataSchema: data,
+      fields: object({ name: string() }), agentFields: ['name'], actions: [] },
+    toAgent: () => ({}),
+  })
+  const runtime = createRuntime({ host: createTestHostPort(), namespace: 'local', plugins: [{ id: 'options', tools: [tool] }],
+    identity: async () => ({ accountId: '1' }) })
+  const profile: SessionProfile = { tools: [tool.id], context: {}, skills: [] }
+  const ref = await runtime.openFree(profile)
+  const agent = runtime.agentFor(ref)
+  const ws = runtime.workspaceFor(ref)
+  assert.equal((await agent.invoke({ toolId: 'local', args: {} })).state, 'dispatched')
+  const { generation, draftVersion } = await stamp(ws)
+  await ws.settle(await agent.propose(generation, draftVersion, { name: '示例' }), 'accepted')
+  assert.deepEqual((await form(ws)).draft, { name: '示例' })
+  assert.equal((await form(ws)).actions.length, 0)
+})
+
+test('显式工具列表、无宿主身份、未知工具', async t => {
+  const a = app(t)
+  const ref = await a.runtime.openFree({ tools: ['ticket_open'], context: {}, skills: [] })
+  assert.deepEqual(a.host.inspect.restricted(ref.sessionId), ['ticket_open'])
+  assert.equal((await a.host.callTool('ticket_open')).status, 'unavailable')
+  assert.equal((await a.runtime.agentFor(ref).invoke({ toolId: 'fake', args: {} })).state, 'rejected')
+  assert.equal('submit' in a.runtime.agentFor(ref), false)
+  assert.equal('invoke' in a.runtime.workspaceFor(ref), false)
 })

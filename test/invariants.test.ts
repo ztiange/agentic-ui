@@ -1,76 +1,31 @@
-/**
- * 不变量检查器的自检：样例域必须满足全部契约不变量；领域违约时检查器必须查得出来。
- *
- * 后半句同样重要 —— 一个永远报「通过」的检查器等于没有检查。
- */
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { INVARIANTS, verifyInvariants } from '../src/index.ts'
-import { startHello } from './support/hello.ts'
+import { app, open } from './support/runtime.ts'
 
-for (const composition of ['plugins', 'adapter'] as const) {
-  test(`工单通过 ${composition} 装配满足全部契约不变量（11 条）`, async t => {
-    const app = await startHello({ composition })
-    t.after(app.stop)
-    const report = await verifyInvariants(app.host, app.fixture)
-    for (const result of report.results) {
-      assert.equal(result.ok, true, `不变量 ${result.id}（${result.title}）不成立：${result.detail}`)
-    }
-    assert.equal(report.ok, true)
-    assert.equal(report.results.length, INVARIANTS.length)
-  })
-}
-
-test('不变量清单本身是完整的：id 唯一，每条都有标题、断言与可执行的检查', () => {
-  const ids = INVARIANTS.map((invariant) => invariant.id)
-  assert.equal(new Set(ids).size, ids.length)
-  for (const invariant of INVARIANTS) {
-    assert.ok(invariant.title.length > 0, `${invariant.id} 缺标题`)
-    assert.ok(invariant.statement.length > 0, `${invariant.id} 缺断言`)
-    assert.equal(typeof invariant.verify, 'function', `${invariant.id} 没有可执行的检查`)
+test('接入自检条目 ID 唯一且均有可执行断言', () => {
+  assert.equal(new Set(INVARIANTS.map(item => item.id)).size, INVARIANTS.length)
+  for (const item of INVARIANTS) {
+    assert.ok(item.title)
+    assert.equal(typeof item.verify, 'function')
   }
-  assert.deepEqual(ids, [
-    'protocol-handshake',
-    'tool-surface-parity',
-    'no-write-tool',
-    'open-is-navigation',
-    'draft-is-local',
-    'unknown-surface-rejected',
-    'draft-shape-enforced',
-    'confirm-credential',
-    'target-must-be-bound',
-    'scope-fail-closed',
-    'navigate-idempotent',
-  ])
 })
 
-test('领域违约时检查器查得出来：任务面解析到别的任务', async () => {
-  // 1. 装配一个「任务面导航到别的任务」的领域：框架必须拦住它
-  const app = await startHello({
-    patchAdapter: (adapter) => ({
-      ...adapter,
-      resolveTarget: async () => ({
-        kind: 'task',
-        taskId: 'triage:T-9999',
-        objectType: 'ticket',
-        objectId: 'T-9999',
-      }),
-    }),
-  })
-  try {
-    // 2. 跑一遍不变量
-    const report = await verifyInvariants(app.host, app.fixture)
-    // 3. 打开这条不变量必须不成立，且原因是「不能打开会话绑定的任务」
-    assert.equal(report.ok, false)
-    const open = report.results.find((result) => result.id === 'open-is-navigation')
-    assert.equal(open?.ok, false)
-    assert.match(String(open?.detail), /task-not-bound/)
-    // 4. 与打开无关的不变量仍应通过：检查器是逐条判定，不是整体崩掉
-    const handshake = report.results.find((result) => result.id === 'protocol-handshake')
-    assert.equal(handshake?.ok, true, `握手不该受牵连：${String(handshake?.detail)}`)
-    const draft = report.results.find((result) => result.id === 'draft-is-local')
-    assert.equal(draft?.ok, true, `推草稿不经过导航目标解析：${String(draft?.detail)}`)
-  } finally {
-    await app.stop()
+for (const entry of ['任务', '普通']) test('接入自检 · ' + entry, async t => {
+  const a = app(t)
+  const { ref } = entry === '普通' ? await a.free() : await a.task()
+  const fixture = {
+    session: ref, call: entry === '普通' ? open : { ...open, args: {} },
+    surface: 'ticket.detail', expected: { id: 'T-1001' }, suggestion: { note: '建议' },
+    readRevision: async () => {
+      const tool = a.domain.plugins.find(plugin => plugin.id === 'tickets')!.tools[0]
+      return (await tool.resolver.resolve(open.args, { actorId: 'E1001' })).binding!.revision
+    },
   }
+  const result = await verifyInvariants(a.runtime, fixture)
+  assert.equal(result.ok, true, JSON.stringify(result.results))
+  assert.equal(result.results.length, INVARIANTS.length)
+  const bad = await verifyInvariants(a.runtime, { ...fixture, expected: { id: 'T-1002' } })
+  assert.equal(bad.ok, false)
+  assert.deepEqual(bad.results.filter(r => !r.ok).map(r => r.id), ['target'])
 })

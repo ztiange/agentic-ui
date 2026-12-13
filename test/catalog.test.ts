@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { browserBundle, generateRegistry } from '../workspace/build.ts'
-import { createAgenticUI } from '../src/index.ts'
+import { createRuntime } from '../src/index.ts'
 import { createTestHostPort } from '../src/testing/host.ts'
 
 // 独立目录中只放 enabled.json 和一个插件，不修改真实清单或生成物。
@@ -24,14 +24,16 @@ async function fixture(t: import('node:test').TestContext) {
     export const output = object({ text: string().required() })
   `)
   await writeFile(new URL('plugin.ts', dir), `
-    import { definePlugin, defineView } from '${sdk}index.ts'
+    import { definePlugin, object } from '${sdk}index.ts'
     import { output } from './schema.ts'
     export default definePlugin({
       id: 'sample',
-      surfaces: { show: defineView({
-        title: '样例', intent: '打开样例', view: 'sample.card', input: {}, output,
-        resolve: () => ({ text: 'ok' }),
-      }) },
+      tools: [{
+        id: 'demo_ui_sample_show', description: '打开样例',
+        surface: { kind: 'view', id: 'sample.show', title: '样例', rendererId: 'sample.card', dataSchema: output },
+        resolver: { input: object({}), output, resolve: () => ({ data: { text: 'ok' } }) },
+        toAgent: () => ({}),
+      }],
     })
   `)
   const source = `
@@ -49,10 +51,11 @@ test('只加插件目录和启用 ID 即可调用并渲染，删除入口后构�
   const { workspace, client, dir } = await fixture(t)
   const { plugins, groups } = await generateRegistry(workspace)
   const host = createTestHostPort()
-  const ui = createAgenticUI({ host, plugins, namespace: 'demo', identity: async () => ({ accountId: 'alice' }) })
+  const ui = createRuntime({ host, plugins, namespace: 'demo', identity: async () => ({ accountId: 'alice' }) })
   t.after(ui.mount())
   const sessionId = await host.session.create({ title: '测试', workspace: '' })
-  const { data } = await host.callTool('demo_ui_sample_show', {}, sessionId)
+  await host.callTool('demo_ui_sample_show', {}, sessionId)
+  const data = (await ui.workspaceFor({ sessionId }).current())!
   const [renderer] = groups.sample
   assert.equal(renderer.id, data.target.view)
   const element = renderer.render({ ...data, sessionId })
@@ -80,24 +83,25 @@ test('构建拒绝输出契约不一致、视图重名和服务端依赖', async
   await assert.rejects(generateRegistry(workspace), /重复/)
 })
 
-test('浏览器构建禁止直接引入工作流实现', async () => {
+test('浏览器构建禁止直接引入会话串行调度器', async () => {
   await assert.rejects(browserBundle({
-    entryPoints: [fileURLToPath(new URL('../src/workflow/bindings.ts', import.meta.url))],
-  }), /禁止引入服务端模块.*workflow.*bindings/)
+    entryPoints: [fileURLToPath(new URL('../src/runtime/serial.ts', import.meta.url))],
+  }), /禁止引入服务端模块.*runtime.*serial/)
 })
 
-test('四个内置插件均可独立启用，服务端工具与浏览器注册表只包含所选插件', async t => {
+test('五个内置插件均可独立启用，服务端工具与浏览器注册表只包含所选插件', async t => {
   for (const [id, view, names] of [
     ['hello-world', 'hello', ['greet_ui_hello_world', 'greet_ui_hello_person']],
     ['weather', 'weather.forecast', ['weather_query', 'greet_ui_weather_forecast']],
     ['quotes', 'quotes', ['greet_ui_market_quotes']],
+    ['tickets', 'ticket', ['ticket_open']],
     ['files', 'files', ['greet_ui_files_browse']],
   ] as const) {
     const { workspace, manifest } = await fixture(t)
     await symlink(new URL('../plugins/' + id, import.meta.url), new URL('../plugins/' + id, workspace), 'dir')
     await writeFile(manifest, JSON.stringify([id]))
     const { plugins, groups } = await generateRegistry(workspace)
-    const ui = createAgenticUI({
+    const ui = createRuntime({
       namespace: 'greet', identity: async () => ({ accountId: 'demo' }), plugins, host: createTestHostPort(),
     })
     t.after(ui.mount())

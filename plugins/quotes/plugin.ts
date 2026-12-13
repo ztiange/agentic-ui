@@ -1,4 +1,6 @@
-import { AgenticError, CODES, definePlugin, defineView, string, strings } from '../../src/index.ts'
+import { definePlugin, defineTool } from '../../src/plugin.ts'
+import { cleanDraft } from '../../src/draft.ts'
+import { object, string, strings } from '../../src/schema.ts'
 import { loadQuoteSnapshot } from './quotes.ts'
 import { board, MAX_SYMBOLS, type QuoteSnapshot } from './schema.ts'
 
@@ -10,32 +12,31 @@ export interface QuotesOptions {
 
 export function createQuotesPlugin({ now = Date.now, loadQuotes = names => loadQuoteSnapshot(names, { now }) }: QuotesOptions = {}) {
   let opens = 0
+  const input = object({
+    symbols: strings(string().maxLength(24)).describe(`名称或代码，例如 ["上证指数"]。最多查 ${MAX_SYMBOLS} 个，留空看默认指数`),
+  })
   return definePlugin({
     id: 'quotes',
-    surfaces: {
-      [QUOTES_SURFACE_ID]: defineView({
-        title: '股市行情',
-        intent: '查看指数或个股行情时，把点名的标的放进 symbols。没点名时省略 symbols，展示默认的三大指数。只看行情，不下单、不交易。',
-        // 保留原工具的白名单、丢弃无效项和截断规则。
-        inputMode: 'partial',
-        input: {
-          symbols: strings(string().maxLength(24)).describe(`名称或代码，例如 ["上证指数"]。最多查 ${MAX_SYMBOLS} 个，留空看默认指数`),
-        },
+    tools: [defineTool({
+      id: 'greet_ui_market_quotes',
+      description: '查看指数或个股行情时，把点名的标的放进 symbols。没点名时省略 symbols，展示默认的三大指数。只看行情，不下单、不交易。',
+      resolver: {
+        input: { fields: input.fields, parse: raw => input.parse(cleanDraft(input.fields, raw, 'partial')) },
         output: board,
-        view: 'quotes',
         async resolve({ symbols = [] }) {
           const index = ++opens
           try {
-            return { ...await loadQuotes(symbols), opens: index }
+            return { data: { ...await loadQuotes(symbols), opens: index } }
           } catch (error) {
-            throw new AgenticError(502, CODES.domainError,
-              `取行情失败，界面没有打开：${error instanceof Error ? error.message : String(error)}`)
+            throw new Error(`取行情失败，界面没有打开：${error instanceof Error ? error.message : String(error)}`)
           }
         },
+      },
+      surface: { kind: 'view', id: QUOTES_SURFACE_ID, title: '股市行情', rendererId: 'quotes', dataSchema: board },
+      toAgent: ({ asOf, quotes, missing, unresolved, skipped }) => ({
+        asOf, quotes: quotes.map(({ name, price, changePct }) => ({ name, price, changePct })), missing, unresolved, skipped,
       }),
-    },
+    })],
   })
 }
-
-export const QUOTES_SURFACE = createQuotesPlugin().surfaces[0]
 export default createQuotesPlugin

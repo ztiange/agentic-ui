@@ -14,7 +14,8 @@
  * 3. 框架的 `http.route` 要拿到原始 req/res（它自己读请求体、自己写 SSE 帧），DSH 的 prefix 路由正好给原始的。
  */
 import { randomUUID } from 'node:crypto'
-import { createAgenticUI } from '../../src/index.ts'
+import { mountTasks } from '../tasks.ts'
+import { createRuntime } from '../../src/index.ts'
 import { createDemoDomain } from '../compose.ts'
 import { serveExamples } from '../static.ts'
 
@@ -42,12 +43,15 @@ const render = (_args, value) => [{ type: 'text', text: JSON.stringify(value) }]
  */
 export function apply(ctx) {
   const logger = typeof ctx.logger === 'function' ? ctx.logger('agenticui-workspace') : console
-  // 单个已认证操作员，服务端为每种模式分配一个固定会话。外部 ID 不能加入。
+  // 单个已认证操作员。只有由服务端创建的工作台和主题会话能加入。
   const state = { policies: new Map(), tools: [], allowed: () => [], sections: [] }
   const sessions = new Map()
   const port = createDshHostPort(ctx, state)
-  const host = createAgenticUI({
-    ...createDemoDomain(),
+  const domain = createDemoDomain()
+  port.session.create = ({ title, profile }) => createDemoSession(ctx, logger, state, 'scoped', profile.tools, title)
+  const host = createRuntime({
+    ...domain,
+    workspace: process.env.AGENTICUI_WORKSPACE ?? '/tmp/agenticui-workspace',
     host: port,
     onEvent: (event) => {
       logger?.info?.(`[agentic] ${String(event.kind)}`)
@@ -55,9 +59,12 @@ export function apply(ctx) {
   })
 
   const queries = host.toolSpecs().filter(tool => tool.kind === 'read').map(tool => tool.name)
+  let navigation
   ctx.effect(() => {
     const dispose = host.mount()
+    navigation = mountTasks(port, host, domain)
     return () => {
+      navigation?.dispose()
       state.policies.clear()
       sessions.clear()
       void dispose()
@@ -143,7 +150,7 @@ export function apply(ctx) {
     const sessionId = agent?.session?.id
     if (!sessionId || !state.policies.has(sessionId) || !agent.ctx?.tools) return
     const allowed = state.allowed(sessionId)
-    // 只读演示会话不继承全局工具。DSH 的 restrict 仅过滤全局层。
+    // 工作台会话不继承全局工具。DSH 的 restrict 仅过滤全局层。
     agent.ctx.effect(() => agent.ctx.tools.restrict({ allow: [] }), 'agenticui.restrict')
     for (const spec of state.tools) {
       if (!allowed.includes(spec.name)) continue
@@ -154,6 +161,19 @@ export function apply(ctx) {
         output: { schema: RESULT_SCHEMA, render },
         execute: async (args, exec) => normalizeResult(await spec.execute(args, exec)),
       }), `agenticui.tool.${spec.name}`)
+    }
+    if (navigation && allowed.includes('ticket_open')) {
+      agent.ctx.effect(() => agent.ctx.tools.register({
+        name: 'open_pending_tasks',
+        description: '当用户要求依次办理待办时，打开第一条待办并进入连续办理。每项业务提交均由人操作。',
+        parameters: { type: 'object', properties: {}, additionalProperties: false },
+        output: { schema: RESULT_SCHEMA, render },
+        execute: async (_args, exec) => {
+          if (port.session.currentOf(exec) !== sessionId) return { status: 'error', message: '会话不匹配' }
+          try { return { status: 'ok', message: await navigation.start(sessionId) } }
+          catch (error) { return { status: 'error', message: String(error.message) } }
+        },
+      }), 'agenticui.tool.open_pending_tasks')
     }
     if (!agent.ctx.systemPrompt) return
     for (const section of state.sections) {
@@ -171,7 +191,7 @@ export function apply(ctx) {
   })
 }
 
-async function createDemoSession(ctx, logger, state, mode, queries) {
+async function createDemoSession(ctx, logger, state, mode, queries, title) {
   const controller = optionalService(ctx, 'sessionController')
   if (typeof controller?.create !== 'function') throw new Error('DSH 会话服务尚未就绪')
   // create 内可能同步触发 agent/created，必须预先登记由服务端分配的 ID。
@@ -187,7 +207,7 @@ async function createDemoSession(ctx, logger, state, mode, queries) {
   }
   if (typeof controller.rename === 'function') {
     try {
-      await controller.rename({ sessionId, title: mode === 'visual' ? 'Agentic UI · 交互视图' : 'Agentic UI · 仅文字' })
+      await controller.rename({ sessionId, title: title ?? (mode === 'visual' ? 'Agentic UI · 交互视图' : 'Agentic UI · 仅文字') })
     } catch (error) {
       logger?.warn?.(`agenticui: 会话 ${sessionId} 命名失败（不影响使用）：${String(error?.message ?? error)}`)
     }
