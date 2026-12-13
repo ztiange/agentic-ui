@@ -1,12 +1,21 @@
-import type { ReactNode } from 'react'
+import { useSyncExternalStore, type ReactNode } from 'react'
 import type { ViewContext } from '../../../../src/client.ts'
 import { renderers } from '../../../build/registry.ts'
+import { createRendererRegistry } from './registry'
 import { short } from './format'
 
 export type SelectionContext = ViewContext
 
-export function viewOf(event: any) {
-  return renderers.find(renderer => renderer.id === event?.target?.view) ?? null
+const registry = createRendererRegistry(renderers)
+export const registerRenderers = registry.registerRenderers
+
+export function useView(event: any) {
+  const available = useSyncExternalStore(registry.subscribe, registry.snapshot)
+  return available.find(renderer => renderer.id === event?.target?.view) ?? null
+}
+
+export function supportsStandalone(event: any) {
+  return !event || renderers.some(renderer => renderer.id === event?.target?.view)
 }
 
 /** 未知 view 的兜底：说清是哪个面、哪个 view，人要能分辨「没装插件」与「插件出错」。 */

@@ -2,7 +2,7 @@
 import { AgenticError, CODES, EVENTS } from '../protocol.ts'
 import { DEFAULT_SELECTION_MAX, SELECTION_MAX } from '../registry.ts'
 import { requireText } from '../http.ts'
-import type { Fields, Surface } from '../plugin.ts'
+import type { Fields, Surface } from '../application.ts'
 
 export function createSelection(options: {
   surfaces(): Surface[]

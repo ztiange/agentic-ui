@@ -1,5 +1,5 @@
 import { basename, resolve } from 'node:path'
-import { definePlugin, defineTool } from '../../src/plugin.ts'
+import { defineCapability, defineTool } from '../../src/application.ts'
 import { object, string, strings } from '../../src/schema.ts'
 import { listing } from './schema.ts'
 import { listFiles } from './service.ts'
@@ -10,10 +10,10 @@ export interface FilesOptions {
   root?: string
   now?: () => number
 }
-export function createFilesPlugin(options: FilesOptions = {}) {
+export function createFilesCapability(options: FilesOptions = {}) {
   const root = resolve(options.root ?? process.cwd())
   const now = options.now ?? Date.now
-  return definePlugin({
+  return defineCapability({
     id: 'files',
     tools: [defineTool({
       id: 'greet_ui_files_browse',
@@ -35,4 +35,4 @@ export function createFilesPlugin(options: FilesOptions = {}) {
     })],
   })
 }
-export default createFilesPlugin
+export default createFilesCapability

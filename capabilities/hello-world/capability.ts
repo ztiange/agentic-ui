@@ -1,14 +1,14 @@
-import { definePlugin, defineTool } from '../../src/plugin.ts'
+import { defineCapability, defineTool } from '../../src/application.ts'
 import { object, string } from '../../src/schema.ts'
 import { greeting } from './schema.ts'
 
 export const WORLD_SURFACE_ID = 'hello.world'
 export const PERSON_SURFACE_ID = 'hello.person'
-export function createHelloWorldPlugin({ now = Date.now }: { now?: () => number } = {}) {
+export function createHelloWorldCapability({ now = Date.now }: { now?: () => number } = {}) {
   let opens = 0
   const metadata = () => ({ opens: ++opens, at: new Date(now()).toISOString() })
   const common = { kind: 'view', rendererId: 'hello', dataSchema: greeting } as const
-  return definePlugin({
+  return defineCapability({
     id: 'hello-world',
     tools: [
       defineTool({
@@ -33,4 +33,4 @@ export function createHelloWorldPlugin({ now = Date.now }: { now?: () => number 
     ],
   })
 }
-export default createHelloWorldPlugin
+export default createHelloWorldCapability

@@ -1,4 +1,4 @@
-export * from './plugin.ts'
+export * from './application.ts'
 export * from './runtime.ts'
 export * from './task-driver.ts'
 export * from './protocol.ts'

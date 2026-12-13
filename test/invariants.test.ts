@@ -18,7 +18,7 @@ for (const entry of ['任务', '普通']) test('接入自检 · ' + entry, async
     session: ref, call: entry === '普通' ? open : { ...open, args: {} },
     surface: 'ticket.detail', expected: { id: 'T-1001' }, suggestion: { note: '建议' },
     readRevision: async () => {
-      const tool = a.domain.plugins.find(plugin => plugin.id === 'tickets')!.tools[0]
+      const tool = a.domain.applications.flatMap(app => app.capabilities).find(capability => capability.id === 'tickets')!.tools[0]
       return (await tool.resolver.resolve(open.args, { actorId: 'E1001' })).binding!.revision
     },
   }

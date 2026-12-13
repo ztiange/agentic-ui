@@ -1,5 +1,5 @@
-import { defineAction, definePlugin, defineTool, type Binding, type ExecuteResult,
-  type ReadContext, type WriteContext } from '../../src/plugin.ts'
+import { defineAction, defineCapability, defineTool, type Binding, type ExecuteResult,
+  type ReadContext, type WriteContext } from '../../src/application.ts'
 import { object, type Infer } from '../../src/schema.ts'
 import { decision, note, receipt, ticket, ticketInput, type Ticket } from './schema.ts'
 
@@ -12,7 +12,7 @@ export interface TicketService {
   write(material: Material, context: WriteContext): Promise<ExecuteResult<Infer<typeof receipt>>>
 }
 
-export function createTicketsPlugin({ tickets }: { tickets: TicketService }) {
+export function createTicketsCapability({ tickets }: { tickets: TicketService }) {
   const addNote = defineAction({
     id: 'addNote', label: '保存备注',
     inputFrom: fields => noteInput.parse(fields),
@@ -36,7 +36,7 @@ export function createTicketsPlugin({ tickets }: { tickets: TicketService }) {
     },
     toAgent: ({ id, title, state, description }) => ({ id, title, state, description }),
   })
-  return definePlugin({ id: 'tickets', tools: [open] })
+  return defineCapability({ id: 'tickets', tools: [open] })
 }
 
-export default createTicketsPlugin
+export default createTicketsCapability

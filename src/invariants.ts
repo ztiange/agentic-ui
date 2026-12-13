@@ -1,7 +1,7 @@
 /** 供接入方在独立测试会话验证 Tool 和工作区边界。检查不会提交业务动作。 */
 import { isDeepStrictEqual } from 'node:util'
 import type { Runtime, ToolCall, SessionRef } from './runtime.ts'
-import type { Fields } from './plugin.ts'
+import type { Fields } from './application.ts'
 
 export type InvariantFixture = {
   session: SessionRef

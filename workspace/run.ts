@@ -1,5 +1,5 @@
 /**
- * workspace 的运行入口：一个进程，从清单加载的页面插件，一份共享渲染层。
+ * workspace 的运行入口：一个进程，从清单加载的页面能力，一份共享渲染层。
  *
  * 演示的链还是三跳：
  *
@@ -10,7 +10,7 @@
  *   node workspace/run.ts            # 起在 127.0.0.1:7802
  *   node workspace/run.ts --port 7900
  *
- * 插件由 enabled.json 声明。启动前编译静态壳使用的 React 组件。
+ * 能力由 enabled.json 声明。启动前编译静态壳使用的 React 组件。
  * `/dev/*` 不在框架契约里，只是把「模型侧调工具」也变成可 curl 的；正式宿主不提供。
  */
 import { PROTOCOL_VERSION, createRuntime } from '../src/index.ts'
@@ -46,7 +46,6 @@ for (let index = 0; index < argv.length; index += 1) {
 await buildWorkspace()
 const textSessions = new Set<string>()
 const domain = createDemoDomain()
-const queries = domain.plugins.flatMap(plugin => plugin.tools.filter(tool => !tool.surface).map(tool => tool.id))
 const port = createTestHostPort({
   policyFor: id => ({ tools: textSessions.has(id) ? queries : 'all' }),
 })
@@ -60,6 +59,7 @@ const host = createRuntime({
   },
 })
 
+const queries = host.toolSpecs().filter(tool => tool.kind === 'read').map(tool => tool.name)
 const dispose = host.mount()
 const navigation = mountTasks(port, host, domain)
 

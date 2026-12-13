@@ -4,7 +4,7 @@ import { mockTicket, type BusinessPort } from './business-port.ts'
 import { mockTickets } from './mock-tickets.ts'
 import { triageDriver } from './task-service.ts'
 
-// 同一个插件只需要事实和动作，不检查入口来源。
+// 同一个能力只需要事实和动作，不检查入口来源。
 async function ticketView(port: BusinessPort) {
   const { facts, actions } = await port.read()
   return {

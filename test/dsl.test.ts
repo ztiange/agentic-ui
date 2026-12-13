@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { CODES, createRuntime, definePlugin, defineTool, integer, object, rows, string, strings, nullable, decimal, oneOf } from '../src/index.ts'
+import { CODES, createRuntime, defineCapability, defineTool, integer, object, rows, string, strings, nullable, decimal, oneOf } from '../src/index.ts'
 import { createTestHostPort } from '../src/testing/host.ts'
 import { defineRenderer } from '../src/client.ts'
 
@@ -11,7 +11,7 @@ async function setup() {
   const events: any[] = []
   const port = createTestHostPort()
   const id = await port.session.create({ title: 'DSL', workspace: '' })
-  const plugin = definePlugin({
+  const capability = defineCapability({
     id: 'demo',
     tools: [defineTool({
       id: 'test_ui_demo_forecast', description: '测试参数推导',
@@ -31,7 +31,7 @@ async function setup() {
     })],
   })
   const ui = createRuntime({
-    plugins: [plugin], namespace: 'test', host: port,
+    applications: [{ id: 'demo', name: 'Demo', capabilities: [capability] }], namespace: 'test', host: port,
     identity: async () => ({ accountId: 'demo' }),
     onEvent: event => events.push(event),
   })

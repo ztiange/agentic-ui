@@ -2,9 +2,9 @@
 
 协议 v4 · 2026-12-13
 
-**任务驱动决定进入哪条会话，运行时维护这条会话与工作区，插件定义可以展示什么、用户可以做什么。** 每条 Session 保有一份主要工作区状态。任务、主题和自由会话复用同一套运行时。
+**任务驱动决定进入哪条会话，运行时维护这条会话与工作区，能力定义可以展示什么、用户可以做什么。** 每条 Session 保有一份主要工作区状态。任务、主题和自由会话复用同一套运行时。
 
-TypeScript 片段用于说明模块边界。完整声明见 [TaskDriver](../../src/task-driver.ts)、[Runtime](../../src/runtime.ts) 和 [Plugin](../../src/plugin.ts)。工作台操作与 [v4 线协议](../../README.md) 已接入开发页和 DSH。
+TypeScript 片段用于说明模块边界。完整声明见 [TaskDriver](../../src/task-driver.ts)、[Runtime](../../src/runtime.ts) 和 [Application](../../src/application.ts)。工作台操作与 [v4 线协议](../../README.md) 已接入开发页和 DSH。
 
 ## 01　模块依赖
 
@@ -23,26 +23,26 @@ classDiagram
       WorkspaceState
       SessionProfile
     }
-    class PluginModule["插件契约"] {
-      Plugin
+    class ApplicationModule["应用契约"] {
+      Application / Capability
       Tool / ToolRef / Resolver
       Surface / View / Form
       Action / Executor
     }
     TaskDriverModule ..> RuntimeModule : 打开主题会话
-    TaskDriverModule ..> PluginModule : 引用入口工具
-    RuntimeModule ..> PluginModule : 解释插件定义
+    TaskDriverModule ..> ApplicationModule : 引用入口工具
+    RuntimeModule ..> ApplicationModule : 解释能力定义
 ```
 
-虚线箭头从使用方指向所依赖的类型。宿主在启动时装配具体实现，例如 DSH 适配器、天气插件、工单插件和可选任务驱动。宿主装配代码不进入三个模块的公共契约。
+虚线箭头从使用方指向所依赖的类型。宿主在启动时装配具体实现，例如 DSH 适配器、天气能力、工单能力和可选任务驱动。宿主装配代码不进入三个模块的公共契约。
 
 | 使用方 | 从其他模块引用的关键类型 |
 |---|---|
-| 任务驱动 | 从运行时引用 `Runtime`、`SessionProfile`、`ScopedSessionSpec`、`SessionRef`。从插件契约引用 `ToolRef`，明确每类任务的入口及其输入类型。 |
-| 运行时 | 从插件引用 `Plugin`、`Tool`、`Resolver`、`Surface`、`View`、`Form`、`Action`、`Executor`，以及它们的输入输出契约。 |
-| 插件 | 无上层类型依赖。具体插件可以通过注入的业务函数读取或提交数据。 |
+| 任务驱动 | 从运行时引用 `Runtime`、`SessionProfile`、`ScopedSessionSpec`、`SessionRef`。从应用契约引用 `ToolRef`，明确每类任务的入口及其输入类型。 |
+| 运行时 | 从应用契约引用 `Application`、`Capability`、`Tool`、`Resolver`、`Surface`、`View`、`Form`、`Action`、`Executor`，以及它们的输入输出契约。 |
+| 应用契约 | 无上层类型依赖。具体能力可以通过注入的业务函数读取或提交数据。 |
 
-**映射只声明一次。** 业务装配代码将任务类型绑定到插件导出的具体 Tool。任务驱动负责选择入口，运行时负责调用。插件与运行时都无需导入任务模块。
+**映射只声明一次。** 业务装配代码将任务类型绑定到能力导出的具体 Tool。任务驱动负责选择入口，运行时负责调用。能力与运行时都无需导入任务模块。
 
 ## 02　任务驱动模块
 
@@ -72,7 +72,7 @@ classDiagram
         openScoped()
     }
     class ToolRef {
-        <<plugin>>
+        <<application>>
         id
         resolver.input
     }
@@ -89,16 +89,16 @@ classDiagram
 |---|---|
 | Task | 业务端提供的任务实例，以任务 ID 和类型定位。 |
 | TaskService | 查询待办和详情。业务端决定排序、办理资格和办结状态。 |
-| TaskRoute | 将任务类型映射到插件的 Tool，提供输入映射和会话配置。 |
+| TaskRoute | 将任务类型映射到能力的 Tool，提供输入映射和会话配置。 |
 | TaskDriver | 统一处理列表点击与会话唤起，并在连续办理时查找下一项。 |
 
 ### 关键类型 · task-driver.ts
 
-任务驱动只调用 Runtime 的 `openScoped`。入口工具使用插件契约中的 `ToolRef<I>` 表达，`mapInput` 必须返回该工具接受的参数类型。
+任务驱动只调用 Runtime 的 `openScoped`。入口工具使用应用契约中的 `ToolRef<I>` 表达，`mapInput` 必须返回该工具接受的参数类型。
 
 ```ts
 import type { Runtime, SessionProfile, SessionRef } from './runtime'
-import type { ToolRef } from './plugin'
+import type { ToolRef } from './application'
 
 export type Task = {
   id: string
@@ -171,11 +171,11 @@ classDiagram
         main
         preview
     }
-    class Plugin {
-        <<plugin>>
+    class Application {
+        <<application>>
     }
     Runtime --> Session : 管理
-    Runtime ..> Plugin : 登记
+    Runtime ..> Application : 登记
     Session "1" *-- "1" WorkspaceState
 ```
 
@@ -183,7 +183,7 @@ classDiagram
 
 | 组成 | 责任 |
 |---|---|
-| Runtime | 直接创建漫游会话或按 Scope 建立和恢复主题会话。装配插件时检查工具与界面契约，执行时按调用者身份分派请求。 |
+| Runtime | 直接创建漫游会话或按 Scope 建立和恢复主题会话。装配应用时检查工具与界面契约，执行时按调用者身份分派请求。 |
 | AgentPort | 供 Agent 查询、打开界面、建议填写字段。 |
 | WorkspacePort | 供工作区传递选中项、人工提交、二次确认。 |
 | Session | 复用宿主会话身份与历史，保存可选 Scope、上下文、技能和工具策略。 |
@@ -192,10 +192,10 @@ classDiagram
 
 ### 对外接口 · runtime.ts
 
-**依赖插件的两类契约。** 装配时接收 Plugin，沿 Tool 访问 Resolver 和可选的 Surface，再从 Form 找到 Action 和 Executor。执行时读取 Binding 和 ActionOffer，构造 ReadContext 或 WriteContext。插件定义 ExecuteResult，运行时将它转换为面向工作区的 SubmissionResult。
+**依赖能力的两类契约。** 装配时接收 Application，遍历每个 Capability，沿 Tool 访问 Resolver 和可选的 Surface，再从 Form 找到 Action 和 Executor。执行时读取 Binding 和 ActionOffer，构造 ReadContext 或 WriteContext。能力定义 ExecuteResult，运行时将它转换为面向工作区的 SubmissionResult。
 
 ```ts
-import type { Plugin, ActionOffer } from './plugin'
+import type { Application, ActionOffer } from './application'
 
 export type Scope = { type: string, id: string }
 export type SessionRef = { sessionId: string, scope?: Scope }
@@ -230,6 +230,7 @@ export type WorkspaceState = {
     generation: number
     draft: Record<string, unknown>
     draftVersion: number
+    proposal?: { proposalId: string, payload: Record<string, unknown> }
     availableActions: readonly ActionOffer[]
     binding?: { targetRef: string, revision: string }
   }
@@ -237,7 +238,7 @@ export type WorkspaceState = {
 }
 
 export interface Runtime {
-  install(plugin: Plugin): void
+  install(application: Application): void
   openFree(profile: SessionProfile): Promise<SessionRef>
   openScoped(spec: ScopedSessionSpec): Promise<SessionRef>
   agentFor(session: SessionRef): AgentPort
@@ -284,7 +285,7 @@ Runtime 从宿主获取经认证的账户与工作区。AgentPort 和 WorkspaceP
 
 ### 会话的两种模式
 
-- **漫游式**　`openFree` 创建无 Scope 的新会话。回到已有会话时按照宿主 sessionId 恢复。查询天气、修改个人设置均可使用普通插件。
+- **漫游式**　`openFree` 创建无 Scope 的新会话。回到已有会话时按照宿主 sessionId 恢复。查询天气、修改个人设置均可使用普通能力。
 - **主题式**　`openScoped` 使用宿主隔离域、账户、工作区及 `scope.type + scope.id` 定位默认会话。项目、文档和任务都可成为主题。并发进入同一主题时收敛到同一默认会话。
 
 首次进入时应用 Profile 和初始入口。再次进入先恢复原会话和草稿，重读最新业务事实与权限，按新策略收窄工具，避免重复初始化覆盖草稿。入口改变或目标不符时停止复用旧表单。无读取权限时清除敏感展示，失效的任务入口不得自动退回普通办理。
@@ -292,18 +293,19 @@ Runtime 从宿主获取经认证的账户与工作区。AgentPort 和 WorkspaceP
 ### 工作区状态的边界
 
 1. **主界面**　同一时刻最多一个可编辑 Form。打开另一个主界面前，先处理未保存的修改。查询天气可以临时展示只读 View，关闭后回到原 Form。若未来需要多表单并行编辑，再评估独立实例模型。
-2. **三个不同的版本**　`generation` 标识本次主界面挂载范围。切换主对象时更换，旧提案和旧确认失效。`draftVersion` 标识本地编辑进度，避免迟到的提案覆盖手工修改。`revision` 由业务端产生，写入时校验。单次导航另用 commandId 收取回执。
+2. **三个不同的版本**　`generation` 标识本次主界面挂载范围。切换主对象时更换，旧提案和旧确认失效。`draftVersion` 标识运行时草稿版本，保存草稿或采用建议时递增。浏览器中尚未保存的输入不会改变该版本。`revision` 由业务端产生，写入时校验。单次导航另用 commandId 收取回执。
 3. **数据保存**　类型仅列出关键状态。宿主可通过 KV 持久化主题索引、表单草稿和恢复主界面所需的受信入口参数，必要时重新解析展示数据。编辑状态与业务授权分开保存。回到会话不会自动恢复已失效的授权。
-4. **界面反馈**　用户选中的项目作为下一轮对话的一次性引用。Agent 的建议经过字段过滤后由用户决定采用或忽略。两者都不产生业务写入。
+4. **界面反馈**　用户选中的项目作为下一轮对话的一次性引用。Agent 的[修改建议（Proposal）](proposal.md)由用户决定采用或忽略。采用只更新草稿，业务提交仍需单独操作。
 
-## 04　插件模块
+## 04　应用契约模块
 
-**职责**　声明业务入口、界面和操作。插件以 Tool 为入口，运行时沿引用关系发现其余定义。插件契约与具体业务插件在本模块内分开。运行时只依赖契约，具体实例由宿主注入。
+**职责**　声明业务入口、界面和操作。能力以 Tool 为入口，运行时沿引用关系发现其余定义。应用契约与具体业务能力在本模块内分开。运行时只依赖契约，具体实例由宿主注入。
 
 ```mermaid
 classDiagram
     direction TB
-    Plugin "1" *-- "1..*" Tool
+    Application "1" *-- "1..*" Capability
+    Capability "1" *-- "1..*" Tool
     Tool --> "1" Resolver
     Tool --> "0..1" Surface
     Surface <|-- View
@@ -319,7 +321,8 @@ classDiagram
 
 | 类型 | 责任 |
 |---|---|
-| Plugin | 按业务组织一组 Tool。 |
+| Application | 按应用组合能力，声明公共技能，由应用工厂注入共享服务。 |
+| Capability | 按业务组织一组 Tool。 |
 | Tool | 声明 ID、调用意图、解析器、可选界面，并决定返回给 Agent 的内容。 |
 | Resolver | 声明输入输出契约并读取数据。可以返回常量、映射参数或调用只读服务。 |
 | Surface | 约定渲染数据、组件标识与可选的引用能力。 |
@@ -328,9 +331,29 @@ classDiagram
 | Action | 声明用户操作，并从当前表单提取该动作所需的材料。 |
 | Executor | 校验动作输入并请求业务办理，可返回待确认摘要或成功结果。 |
 
-### 关键类型 · plugin.ts
+### Application
 
-**不导入另外两个模块的类型。** Resolver 与 Executor 收到的上下文只含本次调用必需的信息。插件声明中不出现 Session、WorkspaceState、Task、TaskService 或 DSH 对象。以下类型描述服务端定义，浏览器通过 rendererId 查找组件，不能获得 Executor 引用。
+应用是安装单位，能力是业务分组。一个会话可同时使用多个应用的工具。例如，工单待办允许 `support` 的 `ticket_open` 和 `demo` 的天气预报，但不会因此获得文件浏览权限。应用 ID、能力 ID 和工具名分别在整个 Runtime 中唯一。注册冲突时保留原目录。
+
+- **共享服务**　宿主为每个应用创建一份服务依赖，交给该应用的能力工厂。对接 RMB-EDL 时，可在服务端为客户与发票能力注入同一个 EDL 客户端。客户端按调用上下文的 `actorId` 获取和刷新用户凭据。Token 不写入应用清单、会话上下文、提示词或浏览器数据。当前示例使用内存工单服务。
+- **公共技能**　生成提示词时，Runtime 根据宿主授权和会话工具白名单确定可用工具。只要应用有一个工具可用，就按注册顺序加入该应用的技能名，再与 `SessionProfile.skills` 合并去重。应用技能不增加工具权限。DSH 宿主负责实际加载技能内容，当前示例仅传递名称。
+- **接入方式**　[清单](../../workspace/enabled.json)可以列出应用及其能力目录，也可以引用已安装的 npm 包。开发页和 DSH 共用[装配代码](../../workspace/compose.ts)。DSH 还可在 profile 里单独安装[应用插件](../../sdk/README.md)，通过基础插件登记 Application 和 Renderer。每个应用只选一个来源。独立宿主可直接构造应用。下面以假设的 EDL 服务和能力工厂说明依赖关系。
+
+```ts
+function createEdlApplication(services: EdlServices) {
+  return defineApplication({
+    id: 'rmb-edl', name: 'RMB EDL', skills: ['edl-common'],
+    capabilities: [
+      createCustomerCapability(services),
+      createInvoiceCapability(services),
+    ],
+  })
+}
+```
+
+### 关键类型 · application.ts
+
+**不导入另外两个模块的类型。** Resolver 与 Executor 收到的上下文只含本次调用必需的信息。能力声明中不出现 Session、WorkspaceState、Task、TaskService 或 DSH 对象。以下类型描述服务端定义，浏览器通过 rendererId 查找组件，不能获得 Executor 引用。
 
 ```ts
 export interface Schema<T> {
@@ -364,7 +387,15 @@ export interface Resolver<I, D> {
   }>
 }
 
-export interface Plugin {
+export interface Application {
+  id: string
+  name: string
+  description?: string
+  skills?: readonly string[]
+  capabilities: readonly Capability[]
+}
+
+export interface Capability {
   id: string
   tools: readonly Tool[]
 }
@@ -430,15 +461,15 @@ export interface Executor<I, O> {
 }
 ```
 
-### 运行时怎样消费插件类型
+### 运行时怎样消费能力类型
 
-1. **装配**　沿 `Plugin.tools` 展开引用。Tool 名称唯一，同一 Surface 可被多个 Tool 引用。重复引用同一定义可复用，ID 相同而定义冲突则拒绝安装。对有界面的 Tool 检查数据契约和组件。浏览器只装配渲染组件及其数据契约。
+1. **装配**　沿 `Application.capabilities` 和 `Capability.tools` 展开引用。Tool 名称唯一，同一 Surface 可被多个 Tool 引用。重复引用同一定义可复用，ID 相同而定义冲突则拒绝安装。对有界面的 Tool 检查数据契约和组件。浏览器只装配渲染组件及其数据契约。
 2. **打开**　根据已授权的 Tool 查找 Resolver，校验输入与返回的 data。运行时用 `toAgent(data)` 取得模型可见结果，按需附加派发状态。界面只接收已核验的展示数据及允许显示的操作。无 Surface 的 Tool 只返回结果，保持工作区原样。
 3. **建议**　Form 的全部字段、允许 Agent 建议的字段、各个 Action 的完整输入各有用途。按本次权限限制建议字段。无业务动作的本地 Form 也可独立配置建议字段。
 4. **提交**　可用动作取 Form 声明、业务端 offers、当前用户和会话权限的交集。按所选 Action 筛出可写字段，用 inputFrom 提取材料，校验 Executor.input。缺少业务绑定或当前授权时关闭业务写入口。服务端最终核验身份、目标、动作、版本和材料。
 5. **确认和回执**　需要确认时，运行时保存后端 credential，绑定原会话、主界面、动作、材料和版本，向用户只发摘要和一次性句柄。确认时继续同一次提交。业务端按提交标识处理重复请求。只有 committed 才表示业务写入成功。工作区收到结果后刷新数据，刷新失败时不能重复写入。
 
-**跨模块只传最小上下文。** ReadContext 与 WriteContext 由插件契约定义，Runtime 按已认证身份构造。entryRef 由可信入口提供，只用于这次业务读取。targetRef 由业务端在读取后返回，绑定具体操作目标和授权来源。二者都只是服务端的定位依据，业务端始终核验权限。临时查询天气不会得到分诊入口的引用。
+**跨模块只传最小上下文。** ReadContext 与 WriteContext 由应用契约定义，Runtime 按已认证身份构造。entryRef 由可信入口提供，只用于这次业务读取。targetRef 由业务端在读取后返回，绑定具体操作目标和授权来源。二者都只是服务端的定位依据，业务端始终核验权限。临时查询天气不会得到分诊入口的引用。
 
 ## 05　贯穿示例
 
@@ -457,12 +488,12 @@ export interface Executor<I, O> {
 
 ### 用具体 Tool 声明任务入口
 
-这份映射可以与工单插件放在同一目录的 `tasks.ts` 中，由宿主按需装配。下面用 declare 表示插件已经导出的工具。
+这份映射可以与工单能力放在同一目录的 `tasks.ts` 中，由宿主按需装配。下面用 declare 表示能力已经导出的工具。
 
 ```ts
 import type { TaskDetail, TaskRoute } from './task-driver'
 import type { ScopedSessionSpec } from './runtime'
-import type { Tool } from './plugin'
+import type { Tool } from './application'
 
 type TicketInput = { ticketId?: string }
 declare const TicketTools: { open: Tool<TicketInput> }
@@ -503,7 +534,7 @@ export function sessionSpec<I extends Record<string, unknown>>(
 sequenceDiagram
   participant T as 任务驱动
   participant R as 运行时
-  participant P as 插件
+  participant P as 能力
   participant B as 业务端
   T->>B: 重读待办
   B-->>T: 入口引用
@@ -539,4 +570,4 @@ sequenceDiagram
 | 处理 A 时查天气 | 临时 View 关闭后原 Form 和草稿仍在。天气工具拿不到工单绑定。 |
 | 点击列表或从对话连续办理 | 同一任务命中同一默认会话。保存备注后停留，业务端判定办结后再前进。 |
 | 旧建议、旧确认、重复提交 | 过期主界面或业务版本被拒绝，重复提交不会重复写入。 |
-| 替换业务后端 | 只需实现待办查询与业务读写适配器，插件契约和运行时无须理解 EDL。 |
+| 替换业务后端 | 只需实现待办查询与业务读写适配器，应用契约和运行时无须理解 EDL。 |

@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { AgenticError, CODES } from '../protocol.ts'
 import { cleanDraft } from '../draft.ts'
 import { requireText } from '../http.ts'
-import type { ActionOffer, Binding, Fields, Form, Tool } from '../plugin.ts'
+import type { ActionOffer, Binding, Fields, Form, Tool } from '../application.ts'
 import type { SessionPolicy } from '../ports.ts'
 
 export interface Page {

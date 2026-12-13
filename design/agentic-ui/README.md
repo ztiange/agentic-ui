@@ -6,12 +6,13 @@
 
 1. [三模块设计与 UML](modules.md) 描述依赖方向、两类会话和表单授权。
 2. [运行与协议](../../README.md) 包含 v4 线协议、顺序图、开发页和 DSH 配置。
-3. [插件示例](plugin-examples.md) 对照天气与工单，展示直接访问和待办访问如何复用同一 Form。
-4. [可运行示例](examples/plugin-walkthrough.ts) 离线演示模型读取、人工采用与表单提交。
+3. [能力示例](capability-examples.md) 对照天气与工单，展示直接访问和待办访问如何复用同一 Form。
+4. [可运行示例](examples/capability-walkthrough.ts) 离线演示模型读取、人工采用与表单提交。
+5. [Proposal 与 Form 两阶段填写](proposal.md) 说明现有建议协议和前端需要对齐的交互。
 
 | 关注点 | 定义 | 验证 |
 |---|---|---|
-| 插件只提供工具 | [Plugin](../../src/plugin.ts) | [插件契约](../../test/plugin.test.ts) |
+| 应用组合业务能力 | [Application 与 Capability](../../src/application.ts) | [能力契约](../../test/capability.test.ts) |
 | 主题会话与漫游会话 | [Runtime](../../src/runtime.ts) | [会话恢复](../../test/runtime.test.ts) |
 | 待办映射为带上下文的主题 | [TaskDriver](../../src/task-driver.ts) | [任务切换与确认](../../test/workflow.test.ts) |
 | 实际业务端授权 | [工单 mock](../../workspace/mock-tickets.ts) | [HTTP 端到端](../../test/tickets.e2e.test.ts) |

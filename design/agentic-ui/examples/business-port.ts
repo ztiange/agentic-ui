@@ -1,4 +1,4 @@
-/** 独立业务系统的原始返回格式。接入时由插件转换成 Executor 的结果。 */
+/** 独立业务系统的原始返回格式。接入时由能力转换成 Executor 的结果。 */
 export type BusinessResult = { ok: true, data: unknown } | {
   ok: false, needConfirmation: true,
   confirmation: { summary: Record<string, unknown>, credential: string, expiresAt: string }

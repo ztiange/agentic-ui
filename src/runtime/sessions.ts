@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util'
-import type { Tool } from '../plugin.ts'
+import type { Tool } from '../application.ts'
 import type { KV, ScopedSessionSpec, SessionProfile, SessionRef, UIHostPort } from '../ports.ts'
 import type { SavedDraft, WorkspaceState } from './workspace.ts'
 import { AgenticError, CODES } from '../protocol.ts'
@@ -20,6 +20,7 @@ export function createSessions(options: {
   identity: () => Promise<{ accountId: string }>
   makeWorkspace: (id: string, actor: string) => WorkspaceState
   lookup: (name: string) => Tool
+  applicationSkills: () => ReadonlyMap<string, readonly string[]>
 }) {
   const { host, namespace, workspace, identity, makeWorkspace, lookup } = options
   const sessions = new Map<string, Session>()
@@ -147,9 +148,15 @@ export function createSessions(options: {
   }
   function prompt(id: string) {
     const profile = sessions.get(id)?.profile
-    if (!profile || !host.session.policyFor(id)) return ''
-    return ['会话上下文 ' + JSON.stringify(profile.context),
-      profile.skills.length ? '会话技能 ' + profile.skills.join('、') : ''].filter(Boolean).join('\n')
+    if (!host.session.policyFor(id)) return ''
+    const skills = new Set<string>()
+    for (const [tool, names] of options.applicationSkills()) {
+      if (!allowed(id, tool)) continue
+      for (const name of names) skills.add(name)
+    }
+    for (const name of profile?.skills ?? []) skills.add(name)
+    return [profile ? '会话上下文 ' + JSON.stringify(profile.context) : '',
+      skills.size ? '会话技能 ' + [...skills].join('、') : ''].filter(Boolean).join('\n')
   }
   return { openFree, openScoped, withSession, allowed, prompt,
     get: (id: string) => sessions.get(id),

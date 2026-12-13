@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { validateUIHostPort, createRuntime, CODES } from '../src/index.ts'
 import { createTestHostPort } from '../src/testing/host.ts'
-import { createHelloWorldPlugin } from '../plugins/hello-world/plugin.ts'
+import { createHelloWorldCapability } from '../capabilities/hello-world/capability.ts'
 import { app } from './support/runtime.ts'
 
 test('完整宿主和仅接入既有会话的宿主都可以挂载', async t => {
@@ -10,14 +10,14 @@ test('完整宿主和仅接入既有会话的宿主都可以挂载', async t => 
   assert.equal(validateUIHostPort(port), port)
   const host = { ...port, session: { ...port.session, create: undefined }, store: undefined }
   const ui = createRuntime({ namespace: 'demo', identity: async () => ({ accountId: 'test' }), host })
-  ui.install(createHelloWorldPlugin())
+  ui.install({ id: 'demo', name: 'Demo', capabilities: [createHelloWorldCapability()] })
   const dispose = ui.mount()
   t.after(dispose)
   const sessionId = await port.session.create({ title: 'test', workspace: '' })
   assert.equal((await port.callTool('greet_ui_hello_world', {}, sessionId)).status, 'ok')
   await assert.rejects(ui.openFree({ context: {}, tools: [], skills: [] }), { code: CODES.notReady })
   assert.throws(() => ui.mount())
-  assert.throws(() => ui.install(createHelloWorldPlugin()))
+  assert.throws(() => ui.install({ id: 'demo', name: 'Demo', capabilities: [createHelloWorldCapability()] }))
   await dispose()
   assert.equal(port.inspect.routes.size, 0)
 })

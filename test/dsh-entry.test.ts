@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { defineApplication, object } from '../src/index.ts'
 
 test('DSH 服务端入口可由 Node 加载并导出插件', async () => {
   // 按运行时路径加载，DSH 子工程继续使用自己的类型检查配置。
@@ -15,6 +16,16 @@ test('DSH 只给服务端创建的演示 Agent 安装工具、限制和提示段
   const listeners = new Map<string, Function>()
   const disposers: Function[] = []
   const tools: string[] = []
+  let service!: { registerApplication(application: import('../src/application.ts').Application): () => void }
+  const output = object({})
+  const application = defineApplication({
+    id: 'extra', name: '额外应用', capabilities: [{ id: 'extra', tools: [{
+      id: 'extra_open', description: '打开外部页面',
+      surface: { kind: 'view', id: 'extra.detail', title: '详情', rendererId: 'extra.card', dataSchema: output },
+      resolver: { input: object({}), output, resolve: () => ({ data: {} }) },
+      toAgent: () => ({}),
+    }] }],
+  })
   const navigation = new Map<string, Function>()
   const prompts: string[] = []
   const restrictions: string[][] = []
@@ -33,6 +44,10 @@ test('DSH 只给服务端创建的演示 Agent 安装工具、限制和提示段
   })
   let attempts = 0
   plugin.apply({
+    provide(name: string, value: typeof service) {
+      assert.equal(name, 'agenticUI')
+      service = value
+    },
     logger: () => ({}),
     connection: { requestRejection: (req: { trusted: boolean }) => req.trusted ? undefined : 403 },
     webServer: {
@@ -71,7 +86,12 @@ test('DSH 只给服务端创建的演示 Agent 安装工具、限制和提示段
   assert.equal((await enroll(false)).status, 403)
   assert.equal((await enroll(true, 'GET')).status, 405)
   assert.equal(attempts, 0)
+  const unregister = service.registerApplication(application)
+  assert.throws(() => service.registerApplication(application), /重复应用/)
+  unregister()
+  const remove = service.registerApplication(application)
   assert.equal((await enroll()).status, 503)
+  assert.throws(() => service.registerApplication(application), /重启 DSH/)
   const [one, two] = await Promise.all([enroll(), enroll()])
   assert.equal(one.status, 200)
   assert.ok(one.sessionId)
@@ -83,7 +103,7 @@ test('DSH 只给服务端创建的演示 Agent 安装工具、限制和提示段
   const { createRuntime } = await import('../src/index.ts')
   const { createTestHostPort } = await import('../src/testing/host.ts')
   const expected = createRuntime({ ...createDemoDomain(), host: createTestHostPort() })
-  assert.deepEqual(tools, [...expected.toolSpecs().map(spec => spec.name), 'open_pending_tasks'])
+  assert.deepEqual(tools, [...expected.toolSpecs().map(spec => spec.name), 'extra_open', 'open_pending_tasks'])
   assert.ok(tools.includes('greet_ui_hello_person'))
   assert.deepEqual(prompts, ['greet:surfaces', 'greet:context', 'greet:selection-context'])
   assert.equal(restrictions.length, 1)
@@ -118,6 +138,9 @@ test('DSH 只给服务端创建的演示 Agent 安装工具、限制和提示段
   assert.equal(navigation.has(second.sessionId!), false)
   assert.equal((await start({}, exec)).status, 'ok')
   assert.equal(attempts, 4, '重复导航应复用同一条 DSH 会话')
+  remove()
+  assert.equal(read(one.sessionId), 403)
+  assert.equal((await enroll()).status, 503)
   for (const dispose of disposers.reverse()) dispose()
   assert.equal(routes.size, 0)
 })

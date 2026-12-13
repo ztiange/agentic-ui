@@ -1,0 +1,15 @@
+{
+  "name": "@agentic-ui/sdk",
+  "version": "0.1.0",
+  "type": "module",
+  "files": ["lib", "build.mjs"],
+  "exports": {
+    ".": "./lib/sdk.js",
+    "./client": "./lib/client.js",
+    "./schema": "./lib/schema.js"
+  },
+  "bin": { "agentic-ui-build": "./build.mjs" },
+  "peerDependencies": { "react": ">=18", "esbuild": ">=0.25" },
+  "engines": { "node": ">=22.18" },
+  "scripts": { "build": "tsc -p tsconfig.json" }
+}

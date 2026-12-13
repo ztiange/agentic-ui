@@ -13,9 +13,9 @@
 | 顺序 | 代码入口 | 负责的决定 |
 |---|---|---|
 | 1. 安装 | [enabled.json](../../workspace/enabled.json) → [catalog.ts](../../workspace/catalog.ts) 和 [build.ts](../../workspace/build.ts) | 服务端加载哪些插件，客户端能挂载哪些视图。构建时核对双方的输出契约 |
-| 2. 声明 | [天气插件](../../plugins/weather/plugin.ts) 和 [输出契约](../../plugins/weather/schema.ts) | 视图需要哪些参数，如何取数，哪些数据发给视图，哪些文字可以单独回答 |
+| 2. 声明 | [天气插件](../../capabilities/weather/capability.ts) 和 [输出契约](../../capabilities/weather/schema.ts) | 视图需要哪些参数，如何取数，哪些数据发给视图，哪些文字可以单独回答 |
 | 3. 授权和派发 | [createAgenticUI 和共享运行时](../../src/runtime.ts) | 从当前会话的策略派生工具清单，在执行时核对权限。只获准查询的会话拿到摘要，不触发导航 |
-| 4. 显示和交互 | [天气组件](../../plugins/weather/client.tsx) → [开发页](../../workspace/render/mount.ts) 或 [DSH](../../workspace/dsh/src/client/views.tsx) | 宿主按视图名挂载同一个组件并回执。组件控制日期切换，用户明确选中的日期交回原会话 |
+| 4. 显示和交互 | [天气组件](../../capabilities/weather/client.tsx) → [开发页](../../workspace/render/mount.ts) 或 [DSH](../../workspace/dsh/src/client/views.tsx) | 宿主按视图名挂载同一个组件并回执。组件控制日期切换，用户明确选中的日期交回原会话 |
 
 工作流应用改用 [createAgenticHost](../../src/host.ts)。它把任务上下文和额外路由接入同一运行时。普通页面不需要任务、存储或执行器。[混合装配测试](../../test/workflow.test.ts)验证同一个 Host 中，未绑定的会话可以打开 Hello，调用工单分诊则收到 `session-not-bound`。
 
@@ -39,10 +39,10 @@
 
 | 插件 | 已经复用的能力 | 仍需业务代码 |
 |---|---|---|
-| [Hello](../../plugins/hello-world) | 两个入口共用一个问候组件和输出契约 | 固定问候与指定姓名的取值逻辑 |
-| [Weather](../../plugins/weather) | 配套文字查询、结构化行、单日引用 | 定位、预报来源、日期切换、预报摘要 |
-| [Quotes](../../plugins/quotes) | 行校验、可空字段、兼容旧参数的部分清洗 | 标的解析、部分缺失提示、四列与八列布局 |
-| [Files](../../plugins/files) | 结构化行、最多 20 个引用 | 目录边界、最多 200 项、勾选与批量提交 |
+| [Hello](../../capabilities/hello-world) | 两个入口共用一个问候组件和输出契约 | 固定问候与指定姓名的取值逻辑 |
+| [Weather](../../capabilities/weather) | 配套文字查询、结构化行、单日引用 | 定位、预报来源、日期切换、预报摘要 |
+| [Quotes](../../capabilities/quotes) | 行校验、可空字段、兼容旧参数的部分清洗 | 标的解析、部分缺失提示、四列与八列布局 |
+| [Files](../../capabilities/files) | 结构化行、最多 20 个引用 | 目录边界、最多 200 项、勾选与批量提交 |
 
 - **保留 TypeScript DSL，暂缓 YAML**。四个插件都包含可执行逻辑。YAML 还需要函数引用、解析、错误定位和类型同步。若出现多份仅替换常量即可交付的插件，先尝试用配置生成现有 DSL。
 - **暂缓通用组件库**。行情与目录都有行，但行操作、缺失值和版式不同。天气和文件都用 `saveSelection`，一个提交单日，一个批量提交。现有契约已经复用了传输和消费逻辑，组件继续负责本地交互。
@@ -50,7 +50,7 @@
 
 ## 4. 兼容入口与迁移
 
-**本次保留两条兼容路径。** 直接装配仍有[契约对照](../../test/invariants.test.ts)和[插件测试](../../test/plugin.test.ts)调用。静态页的[旧视图表](../../workspace/views.mjs)已空，但仓库外使用情况未知。两者可独立评审删除，均不影响工作流入口本身。
+**本次保留两条兼容路径。** 直接装配仍有[契约对照](../../test/invariants.test.ts)和[插件测试](../../test/capability.test.ts)调用。静态页的[旧视图表](../../workspace/views.mjs)已空，但仓库外使用情况未知。两者可独立评审删除，均不影响工作流入口本身。
 
 1. **从直接装配迁移**。按 [Tickets 示例](../../test/fixtures/tickets/plugin.ts)把登记、`resolveTarget` 和 `readTools` 放进页面插件。把身份、任务、指纹、`validateDraft`、`renderContext` 和 `execute` 留在领域组合层。将 `{ registry, adapter }` 换成 `{ plugins: ticketPlugins(adapter) }`，宿主和工作区不变。若适配器是类实例，显式绑定依赖 `this` 的方法，避免展开对象时丢失原型方法。
 2. **从静态 DOM 迁移**。按[插件开发指南](plugin-architecture.md#6-加一个插件的步骤)为原视图 ID 补齐输出契约、`client.tsx` 和示例。通过构建及两个宿主的挂载与回执检查后，从旧视图表移除对应项。DSH 只使用共享 React 入口。

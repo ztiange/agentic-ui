@@ -1,6 +1,6 @@
 /**
  * workspace 端到端：用户说「看下最新的上证指数」→ 模型调 `greet_ui_market_quotes`
- * → 界面被导航到行情面。hello-world、weather、quotes 、files 和 tickets 五个插件在这里组合，框架不认具体插件。
+ * → 界面被导航到行情面。hello-world、weather、quotes 、files 和 tickets 五个能力在这里组合，框架不认具体能力。
  *
  * 两层断言，各管各的：
  *
@@ -22,20 +22,20 @@ import {
   loadQuoteSnapshot,
   parseQuotes,
   resolveSymbol,
-} from '../plugins/quotes/quotes.ts'
+} from '../capabilities/quotes/quotes.ts'
 import { WORKSPACE, callJson } from './support/hello.ts'
 
 export type DemoDomainOptions = import('../workspace/compose.ts').DemoDomainOptions
 
-export type QuoteSnapshot = import('../plugins/quotes/quotes.ts').QuoteSnapshot
+export type QuoteSnapshot = import('../capabilities/quotes/quotes.ts').QuoteSnapshot
 
-export type Quote = import('../plugins/quotes/quotes.ts').Quote
+export type Quote = import('../capabilities/quotes/quotes.ts').Quote
 
 
 // ───────────────────────── 脚手架 ─────────────────────────
 
 /**
- * 把 demo 域（三个插件）、测试宿主与框架 host 装配起来，起一个真的 http 服务。
+ * 把 demo 域（三个能力）、测试宿主与框架 host 装配起来，起一个真的 http 服务。
  * 行情读取一律由调用方注入 —— 测试不联网。
  */
 async function startWorld(options: { loadQuotes: DemoDomainOptions['loadQuotes'] }) {

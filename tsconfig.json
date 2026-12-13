@@ -15,12 +15,12 @@
     "strict": true,
     "skipLibCheck": true
   },
-  // 插件两端与静态壳的挂载代码共享检查配置。
+  // 能力两端与静态壳的挂载代码共享检查配置。
   "include": [
     "src/**/*.ts",
-    "plugins/**/*.ts",
-    "plugins/**/*.tsx",
-    "plugins/**/*.mjs",
+    "capabilities/**/*.ts",
+    "capabilities/**/*.tsx",
+    "capabilities/**/*.mjs",
     "workspace/*.ts",
     "workspace/render/**/*.mjs",
     "workspace/render/**/*.ts",

@@ -14,12 +14,12 @@ async function start() {
     // 模拟由宿主验证过的两个不同访问者，每人只持有一条会话。
     canAccess: (req, id, account) => account === 'E1001' && req.headers['x-test-owner'] === id && !revoked.has(id),
   })
-  const plugins = createDemoDomain()
-  plugins.plugins.push({ id: 'facts', tools: [defineTool({
+  const domain = createDemoDomain()
+  domain.applications.push({ id: 'test', name: '测试', capabilities: [{ id: 'facts', tools: [defineTool({
     id: 'facts', description: '只读查询', resolver: { input: object({}), output: object({}), resolve: () => ({ data: {} }) },
     toAgent: () => ({ summary: 'ok' }),
-  })] })
-  const host = createRuntime({ ...plugins, host: port, now: () => now })
+  })] }] })
+  const host = createRuntime({ ...domain, host: port, now: () => now })
   const dispose = host.mount()
   const { url, close } = await port.listen()
   const a = await port.session.create({ title: 'A', workspace: WORKSPACE })

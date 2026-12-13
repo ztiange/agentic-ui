@@ -1,4 +1,4 @@
-import { definePlugin, defineTool } from '../../src/plugin.ts'
+import { defineCapability, defineTool } from '../../src/application.ts'
 import { cleanDraft } from '../../src/draft.ts'
 import { object, string, strings } from '../../src/schema.ts'
 import { loadQuoteSnapshot } from './quotes.ts'
@@ -10,12 +10,12 @@ export interface QuotesOptions {
   now?: () => number
 }
 
-export function createQuotesPlugin({ now = Date.now, loadQuotes = names => loadQuoteSnapshot(names, { now }) }: QuotesOptions = {}) {
+export function createQuotesCapability({ now = Date.now, loadQuotes = names => loadQuoteSnapshot(names, { now }) }: QuotesOptions = {}) {
   let opens = 0
   const input = object({
     symbols: strings(string().maxLength(24)).describe(`名称或代码，例如 ["上证指数"]。最多查 ${MAX_SYMBOLS} 个，留空看默认指数`),
   })
-  return definePlugin({
+  return defineCapability({
     id: 'quotes',
     tools: [defineTool({
       id: 'greet_ui_market_quotes',
@@ -39,4 +39,4 @@ export function createQuotesPlugin({ now = Date.now, loadQuotes = names => loadQ
     })],
   })
 }
-export default createQuotesPlugin
+export default createQuotesCapability

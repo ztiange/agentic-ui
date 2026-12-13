@@ -30,7 +30,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-slots'
 import { PROTOCOL_VERSION as VERSION } from '../../../../src/protocol.ts'
 import { workspaceConnection, type Navigation } from '../../../render/workspace.ts'
 import { messageOf, short } from './format'
-import { UnknownView, VIEW_STYLES, viewOf } from './views'
+import { UnknownView, VIEW_STYLES, registerRenderers, supportsStandalone, useView } from './views'
 import type { SelectionContext } from './views'
 import { SelectionDock } from './selection-dock'
 import { applySelectionEvent, resetSelectionMirror, restoreSelection, saveSelection, useSelectionMirror } from './selection-store'
@@ -173,6 +173,7 @@ function SessionPanel(props: WorkspaceProps & {
   useEffect(() => {
     if (sessionId === null) return
     let active = true
+    setSessionNote(null)
     setTasks(null)
     setNavigate(null)
     const workspace = workspaceConnection(sessionId, {
@@ -281,7 +282,7 @@ function SessionPanel(props: WorkspaceProps & {
 
         <p className="hw-hint">
           {mode === 'visual' && '点击「加入对话」，下一条消息会带上选中的内容。'}
-          {sessionId && <a href={`/hello-ui?sessionId=${encodeURIComponent(sessionId)}`} target="_blank" rel="noreferrer">在独立页面查看当前会话</a>}
+          {sessionId && supportsStandalone(navigate) && <a href={`/hello-ui?sessionId=${encodeURIComponent(sessionId)}`} target="_blank" rel="noreferrer">在独立页面查看当前会话</a>}
         </p>
 
         <ul className="hw-log">
@@ -341,8 +342,12 @@ class ViewBoundary extends Component<{ event: any; children: ReactNode }, { fail
 }
 
 function MountedView({ event, context }: { event: any; context?: SelectionContext }): ReactNode {
-  const matched = viewOf(event)
+  const matched = useView(event)
+  const acknowledged = useRef<string | undefined>(undefined)
   useEffect(() => {
+    // 业务组件晚到或被释放时可以重新渲染，同一条导航只能有一个回执。
+    if (!event.commandId || acknowledged.current === event.commandId) return
+    acknowledged.current = event.commandId
     void acknowledge(event, matched ? 'applied' : 'unavailable')
   }, [event, matched])
   return matched ? matched.render(event, context) : <UnknownView event={event} />
@@ -369,6 +374,7 @@ async function acknowledge(event: any, status: 'applied' | 'unavailable'): Promi
  */
 export function apply(ctx: ClientContext): void {
   clientCtx = ctx
+  ctx.provide('agenticUI', { registerRenderers })
 
   ctx.effect(() => {
     if (document.querySelector(`style[data-plugin-css="${CSS_TAG}"]`)) return () => {}

@@ -1,17 +1,17 @@
 /**
- * 文件浏览插件：面自守一条「root 之内只看不改」的线。
+ * 文件浏览能力：面自守一条「root 之内只看不改」的线。
  *
  * 这组测试盯三件事：
  * - 列的条目可预期：目录在前、按名排序，文件带大小与修改时间；
  * - `ext` 过滤只作用于文件，目录始终列出（否则没法导航）；
- * - 越界路径与不存在的目录都在插件内被拒，不指望宿主兜底。
+ * - 越界路径与不存在的目录都在能力内被拒，不指望宿主兜底。
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, writeFile, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { FILES_SURFACE_ID, createFilesPlugin } from '../plugins/files/plugin.ts'
+import { FILES_SURFACE_ID, createFilesCapability } from '../capabilities/files/capability.ts'
 
 /**
  * 造一棵临时目录树：
@@ -33,12 +33,12 @@ async function makeTree() {
 }
 
 async function resolve(root: string, params: Record<string, unknown> = {}): Promise<Record<string, any>> {
-  const plugin = createFilesPlugin({ root })
-  const { resolver } = plugin.tools[0]
+  const capability = createFilesCapability({ root })
+  const { resolver } = capability.tools[0]
   return (await resolver.resolve(resolver.input.parse(params), { actorId: 'test' })).data
 }
 
-const FILES_SURFACE = createFilesPlugin().tools[0].surface!
+const FILES_SURFACE = createFilesCapability().tools[0].surface!
 
 test('files：列目录，目录在前、文件带大小与修改时间（UC：只读浏览）', async () => {
   const root = await makeTree()
@@ -102,7 +102,7 @@ test('files：越界路径 → 拒绝打开（尝试 ../ → 应被拒绝）', a
       ( err: any) => err,
     )
 
-    // 2. 被插件拒绝，带上可读原因
+    // 2. 被能力拒绝，带上可读原因
     assert.ok(error !== null, '越界路径必须被拒绝')
     assert.equal(error.status, 400)
     assert.match(String(error.message), /项目根内/)

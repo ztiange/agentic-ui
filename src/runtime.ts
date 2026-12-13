@@ -1,8 +1,8 @@
-/** 运行时只依赖插件契约和宿主端口。 */
+/** 运行时只依赖能力契约和宿主端口。 */
 import { AgenticError, CODES, EVENTS, NAVIGATION_STATUS, correlationId } from './protocol.ts'
 import { validateUIHostPort, type UIHostPort, type PromptSection, type SessionRef, type ToolCall } from './ports.ts'
-import type { Fields, Plugin, Surface } from './plugin.ts'
-import { collectPlugins, describeTool } from './runtime/catalog.ts'
+import type { Fields, Application, Surface } from './application.ts'
+import { collectApplications, describeTool } from './runtime/catalog.ts'
 import { createWorkspace, type ToolResult } from './runtime/workspace.ts'
 import { createSessions } from './runtime/sessions.ts'
 import type { Submit, Snapshot } from './runtime/forms.ts'
@@ -25,7 +25,7 @@ export interface RuntimeOptions {
   host: UIHostPort
   namespace: string
   identity(): Promise<{ accountId: string, displayName?: string }>
-  plugins?: readonly Plugin[]
+  applications?: readonly Application[]
   prefix?: string
   workspace?: string
   now?: () => number
@@ -38,18 +38,18 @@ export function createRuntime(options: RuntimeOptions) {
   const workspace = options.workspace ?? ''
   const prefix = (options.prefix ?? '/agentic').replace(/\/+$/, '')
   const now = options.now ?? Date.now
-  const plugins = [...(options.plugins ?? [])]
-  let catalog = collectPlugins(plugins)
+  const applications = [...(options.applications ?? [])]
+  let catalog = collectApplications(applications)
   let surfaces = [...catalog.surfaces.values()]
   const lookup = (id: string) => {
     const tool = catalog.tools.get(id)
     if (!tool) throw new AgenticError(404, CODES.unknownTool, '未知工具 ' + id)
     return tool
   }
-  function install(plugin: Plugin) {
-    if (mounted) throw new Error('请在挂载前安装插件')
-    catalog = collectPlugins([...plugins, plugin])
-    plugins.push(plugin)
+  function install(application: Application) {
+    if (mounted) throw new Error('请在挂载前安装应用')
+    catalog = collectApplications([...applications, application])
+    applications.push(application)
     surfaces = [...catalog.surfaces.values()]
   }
 
@@ -73,6 +73,7 @@ export function createRuntime(options: RuntimeOptions) {
   const { routes, publish, handler } = transport
 
   const sessions = createSessions({ host, namespace, workspace, identity: identityOf, lookup,
+    applicationSkills: () => catalog.skillsByTool,
     makeWorkspace: (id, actor) => createWorkspace(actor, now,
       event => publish({ ...event, sessionId: id }),
       (view: Navigation, toolId) => {

@@ -1,24 +1,24 @@
-/** node design/agentic-ui/examples/plugin-walkthrough.ts */
+/** node design/agentic-ui/examples/capability-walkthrough.ts */
 import assert from 'node:assert/strict'
 import { createRuntime } from '../../../src/runtime.ts'
 import { createTaskDriver } from '../../../src/task-driver.ts'
 import { createTestHostPort } from '../../../src/testing/host.ts'
-import createWeatherPlugin from '../../../plugins/weather/plugin.ts'
-import { fixtureForecast } from '../../../plugins/weather/fixture.ts'
-import { createTicketsPlugin } from '../../../plugins/tickets/plugin.ts'
+import createWeatherCapability from '../../../capabilities/weather/capability.ts'
+import { fixtureForecast } from '../../../capabilities/weather/fixture.ts'
+import { createTicketsCapability } from '../../../capabilities/tickets/capability.ts'
 import { createMockTickets } from '../../../workspace/mock-tickets.ts'
 
 const { tasks, tickets } = createMockTickets('alice')
-const weather = createWeatherPlugin({ load: fixtureForecast })
-const plugin = createTicketsPlugin({ tickets })
-const [open] = plugin.tools
+const weather = createWeatherCapability({ load: fixtureForecast })
+const support = createTicketsCapability({ tickets })
+const [open] = support.tools
 const [query, forecast] = weather.tools
 const runtime = createRuntime({
   host: createTestHostPort(), namespace: 'example',
   identity: async () => ({ accountId: 'alice' }),
 })
-runtime.install(weather)
-runtime.install(plugin)
+runtime.install({ id: 'demo', name: '通用示例', capabilities: [weather] })
+runtime.install({ id: 'support', name: '工单服务', skills: ['ticket-common'], capabilities: [support] })
 const dispose = runtime.mount()
 try {
   const profile = { tools: [open.id, query.id, forecast.id], context: {}, skills: [] }

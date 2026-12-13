@@ -1,7 +1,7 @@
 /** 单操作员内存业务端。更换后端只需提供 TicketService 和 TaskService。 */
 import { randomUUID } from 'node:crypto'
-import type { TicketService } from '../plugins/tickets/plugin.ts'
-import type { Ticket } from '../plugins/tickets/schema.ts'
+import type { TicketService } from '../capabilities/tickets/capability.ts'
+import type { Ticket } from '../capabilities/tickets/schema.ts'
 import type { TaskService } from '../src/task-driver.ts'
 import { AgenticError } from '../src/protocol.ts'
 

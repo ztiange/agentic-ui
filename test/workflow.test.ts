@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { CODES, createTaskDriver } from '../src/index.ts'
 import { createMockTickets } from '../workspace/mock-tickets.ts'
-import { createTicketsPlugin } from '../plugins/tickets/plugin.ts'
+import { createTicketsCapability } from '../capabilities/tickets/capability.ts'
 import { app, first, second, form, stamp, note, confirmable, triage, open } from './support/runtime.ts'
 
 test('任务 A、B 的入口和会话按作用域隔离，返回 A 保留草稿并重取授权', async t => {
@@ -46,7 +46,7 @@ test('待办入口无效、无路由或已办结时拒绝进入，空列表结�
   const driver = createTaskDriver(service, a.runtime)
   await assert.rejects(driver.openTask(first), { code: CODES.taskBlocked })
   assert.equal(await driver.openNext(), null)
-  const [ticketOpen] = createTicketsPlugin(createMockTickets('test')).tools
+  const [ticketOpen] = createTicketsCapability(createMockTickets('test')).tools
   const route = {
     taskType: 'ticket.triage', tool: ticketOpen, mapInput: () => ({}), getProfile: () => a.profile,
   }
@@ -190,7 +190,7 @@ test('业务端刷新失败不能吞掉已成功的回执或导致重复写入',
   const a = app(t)
   const { ws } = await a.direct()
   const request = { ...await stamp(ws), ...note }
-  const tool = a.domain.plugins.find(p => p.id === 'tickets')!.tools[0]
+  const tool = a.domain.applications.flatMap(app => app.capabilities).find(p => p.id === 'tickets')!.tools[0]
   const original = tool.resolver.resolve
   let calls = 0
   tool.resolver.resolve = async (input, ctx) => {
@@ -207,7 +207,7 @@ test('业务端刷新失败不能吞掉已成功的回执或导致重复写入',
 test('主题入口重读被拒后，原会话不能降级为普通办理入口', async t => {
   const a = app(t)
   const { ws, agent } = await a.task()
-  const { resolver } = a.domain.plugins.find(p => p.id === 'tickets')!.tools[0]
+  const { resolver } = a.domain.applications.flatMap(app => app.capabilities).find(p => p.id === 'tickets')!.tools[0]
   const original = resolver.resolve
   resolver.resolve = (input, ctx) => {
     if (ctx.entryRef) throw new Error('撤权')
@@ -220,7 +220,7 @@ test('主题入口重读被拒后，原会话不能降级为普通办理入口',
 
 test('无绑定的业务表单只能展示，既不接受建议也不能提交', async t => {
   const a = app(t)
-  const tool = a.domain.plugins.find(p => p.id === 'tickets')!.tools[0]
+  const tool = a.domain.applications.flatMap(app => app.capabilities).find(p => p.id === 'tickets')!.tools[0]
   const original = tool.resolver.resolve
   tool.resolver.resolve = async (input, ctx) => ({ data: (await original(input, ctx)).data })
   const { ws, agent } = await a.direct()

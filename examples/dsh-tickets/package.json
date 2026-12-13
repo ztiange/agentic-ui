@@ -1,0 +1,29 @@
+{
+  "name": "dsh-ticket-followup",
+  "version": "0.1.0",
+  "type": "module",
+  "files": ["lib", "cordis.patch.yml"],
+  "exports": {
+    ".": "./lib/host.js",
+    "./application": "./lib/application.js",
+    "./renderers": "./lib/renderers.js",
+    "./client": "./lib/client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": { "platform": "web", "inject": ["dsh-agenticui-workspace"] }
+  },
+  "scripts": {
+    "build": "tsc --noEmit && agentic-ui-build",
+    "prepack": "npm run build"
+  },
+  "devDependencies": {
+    "@agentic-ui/sdk": "link:../../sdk",
+    "@types/react": "19.3.3",
+    "esbuild": "0.28.1",
+    "react": "19.2.7",
+    "typescript": "5.7.2"
+  }
+}

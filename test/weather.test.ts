@@ -2,11 +2,11 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { CODES, createRuntime } from '../src/index.ts'
 import { createTestHostPort } from '../src/testing/host.ts'
-import createWeatherPlugin from '../plugins/weather/plugin.ts'
-import { fixtureForecast } from '../plugins/weather/fixture.ts'
-import { openMeteo } from '../plugins/weather/service.ts'
+import createWeatherCapability from '../capabilities/weather/capability.ts'
+import { fixtureForecast } from '../capabilities/weather/fixture.ts'
+import { openMeteo } from '../capabilities/weather/service.ts'
 import { readSseEvent, withTimeout } from './support/hello.ts'
-import type { Request } from '../plugins/weather/schema.ts'
+import type { Request } from '../capabilities/weather/schema.ts'
 
 const view = 'greet_ui_weather_forecast'
 const query = 'weather_query'
@@ -19,7 +19,7 @@ async function start(load: (input: Request) => Promise<unknown> = fixtureForecas
   })
   const ui = createRuntime({
     namespace: 'greet', identity: async () => ({ accountId: 'demo' }), host: port,
-    plugins: [createWeatherPlugin({ load: input => { calls.push(input); return load(input) } })],
+    applications: [{ id: 'demo', name: 'Demo', capabilities: [createWeatherCapability({ load: input => { calls.push(input); return load(input) } })] }],
     onEvent: e => events.push(e),
   })
   const dispose = ui.mount()

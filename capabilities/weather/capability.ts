@@ -1,9 +1,9 @@
-import { definePlugin, defineTool, type Resolver } from '../../src/plugin.ts'
+import { defineCapability, defineTool, type Resolver } from '../../src/application.ts'
 import { integer, object, string, type Infer } from '../../src/schema.ts'
 import { describeDay, forecast, snapshot, type Request } from './schema.ts'
 import { loadForecast } from './service.ts'
 
-export default function createWeatherPlugin({ load = loadForecast }: {
+export default function createWeatherCapability({ load = loadForecast }: {
   load?: (request: Request) => Promise<unknown>
 } = {}) {
   const resolver: Resolver<Request, Infer<typeof forecast>> = {
@@ -27,7 +27,7 @@ export default function createWeatherPlugin({ load = loadForecast }: {
     },
   }
   const toAgent = ({ summary }: Infer<typeof forecast>) => ({ summary })
-  return definePlugin({
+  return defineCapability({
     id: 'weather',
     tools: [
       defineTool({ id: 'weather_query', resolver, toAgent,

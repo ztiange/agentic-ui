@@ -1,12 +1,14 @@
-/** 构建期只从启用清单派生浏览器入口，禁止把服务端的 plugin.ts 打进客户端。 */
+/** 构建期只从启用清单派生浏览器入口，禁止把服务端的 capability.ts 打进客户端。 */
 import { build, type BuildOptions } from 'esbuild'
+import { createRequire } from 'node:module'
+import { dirname } from 'node:path'
 import { existsSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { isDeepStrictEqual } from 'node:util'
+import { validateRenderers } from '../src/renderer-check.ts'
 import type { Renderer } from '../src/client.ts'
-import { collectPlugins } from '../src/runtime/catalog.ts'
-import { loadPlugins } from './catalog.ts'
+import { collectApplications } from '../src/runtime/catalog.ts'
+import { loadApplications } from './catalog.ts'
 
 const here = new URL('./', import.meta.url)
 
@@ -14,11 +16,13 @@ export async function browserBundle(options: BuildOptions) {
   const { outputFiles, metafile } = await build({
     bundle: true, platform: 'browser', jsx: 'automatic', target: 'es2022', charset: 'utf8',
     define: { 'process.env.NODE_ENV': '"production"' },
+    // 链接其他工程时也只使用宿主的 React 实例。DSH 由模块加载器提供 React。
+    alias: options.external ? undefined : { react: dirname(createRequire(import.meta.url).resolve('react/package.json')) },
     ...options, write: false, metafile: true,
   })
   for (const path of Object.keys(metafile.inputs)) {
-    if (/(^|\/)plugins\/[^/]+\/(?!client(?:\/|\.tsx?$)|schema\.ts$|.*\.tsx$|.*\.client\.ts$|view\.mjs$)/.test(path) ||
-        /(^|\/)src\/((index|runtime|http|plugin|invariants)\.ts$|task-driver\.ts|runtime\/)/.test(path) ||
+    if (/(^|\/)capabilities\/[^/]+\/(?!client(?:\/|\.tsx?$)|schema\.ts$|.*\.tsx$|.*\.client\.ts$|view\.mjs$)/.test(path) ||
+        /(^|\/)src\/((index|runtime|http|application|invariants)\.ts$|task-driver\.ts|runtime\/)/.test(path) ||
         /(^|\/)workspace\/(run|compose|catalog|build|tasks|mock-tickets)\.ts$/.test(path)) {
       throw new Error(`浏览器禁止引入服务端模块 ${path}`)
     }
@@ -34,31 +38,40 @@ export async function browserBundle(options: BuildOptions) {
 }
 
 export async function generateRegistry(workspace = here) {
-  const createPlugins = await loadPlugins(workspace)
-  const plugins = createPlugins({ root: fileURLToPath(new URL('../', workspace)) })
-  const catalog = collectPlugins(plugins)
+  const createApplications = await loadApplications(workspace)
+  const applications = createApplications(() => ({ root: fileURLToPath(new URL('../', workspace)) }))
+  const catalog = collectApplications(applications)
   const imports: string[] = []
   const entries: string[] = []
-  const owners = new Map<string, string>()
-  for (const { id } of plugins) {
-    const renderers = Object.fromEntries(catalog.renderers.get(id)!)
-    if (!Object.keys(renderers).length) continue
-    const typed: string[] = []
-    for (const view of Object.keys(renderers)) {
-      if (owners.has(view)) throw new Error(`视图 ${view} 重名，归属 ${owners.get(view)} 和 ${id}`)
-      owners.set(view, id)
-      typed.push(view)
+  const declarations: string[] = []
+  for (const app of applications) {
+    const name = createApplications.packages.get(app)
+    if (name) {
+      const symbol = 'application' + imports.length
+      imports.push(`import ${symbol} from '${name}/renderers'`)
+      declarations.push(`declare module '${name}/renderers' {
+  const groups: Record<string, import('../../src/client.ts').Renderer[]>
+  export default groups
+}`)
+      for (const { id } of app.capabilities) {
+        entries.push(`  '${id}': ${symbol}['${id}'] ?? [],`)
+      }
+      continue
     }
-    if (!typed.length) continue
-    const dir = `../plugins/${id}`
-    const candidates = ['client.tsx', 'client.ts'].filter(file => existsSync(new URL(`${dir}/${file}`, workspace)))
-    if (!candidates.length) throw new Error(`插件 ${id} 缺少视图 ${typed.join(', ')} 的客户端入口 client.tsx 或 client.ts`)
-    if (candidates.length > 1) throw new Error(`插件 ${id} 存在两个客户端入口`)
-    const symbol = 'plugin' + imports.length
-    imports.push(`import ${symbol} from '../${dir}/${candidates[0]}'`)
-    entries.push(`  '${id}': [${symbol}].flat(),`)
+    for (const { id } of app.capabilities) {
+      const typed = [...catalog.renderers.get(id)!.keys()]
+      if (!typed.length) continue
+      const dir = `../capabilities/${id}`
+      const candidates = ['client.tsx', 'client.ts'].filter(file => existsSync(new URL(`${dir}/${file}`, workspace)))
+      if (!candidates.length) throw new Error(`能力 ${id} 缺少视图 ${typed.join(', ')} 的客户端入口 client.tsx 或 client.ts`)
+      if (candidates.length > 1) throw new Error(`能力 ${id} 存在两个客户端入口`)
+      const symbol = 'capability' + imports.length
+      imports.push(`import ${symbol} from '../${dir}/${candidates[0]}'`)
+      entries.push(`  '${id}': [${symbol}].flat(),`)
+    }
   }
   const source = [
+    '/// <reference path="./packages.d.ts" />',
     "import type { Renderer } from '../../src/client.ts'",
     ...imports,
     'export const groups: Record<string, Renderer[]> = {', ...entries, '}',
@@ -73,32 +86,10 @@ export async function generateRegistry(workspace = here) {
   })
   const { groups }: { groups: Record<string, Renderer[]> } =
     await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'))
-  for (const plugin of plugins) {
-    const declared = catalog.renderers.get(plugin.id)!
-    const clients = groups[plugin.id] ?? []
-    const matched = new Set<string>()
-    for (const renderer of clients) {
-      const view = renderer.id
-      if (matched.has(view)) throw new Error(`插件 ${plugin.id} 重复注册视图 ${view}`)
-      const output = declared.get(view)
-      if (!output) throw new Error(`插件 ${plugin.id} 未声明视图 ${view}`)
-      if (typeof renderer.render !== 'function' || !isDeepStrictEqual(output.fields, renderer.schema?.fields)) {
-        throw new Error(`插件 ${plugin.id} 的视图 ${view} 输出契约不一致`)
-      }
-      for (const example of renderer.examples) {
-        const tool = plugin.tools.find(item => item.surface?.id === example.surfaceId && item.surface.rendererId === view)
-        if (!tool) throw new Error(`插件 ${plugin.id} 的示例引用了未声明的面 ${example.surfaceId}`)
-        if (example.queryTool && !plugin.tools.some(t => !t.surface && t.id === example.queryTool && t.resolver === tool.resolver)) throw new Error(`示例查询工具与 ${example.surfaceId} 不符`)
-        tool.resolver.input.parse(example.args)
-      }
-      matched.add(view)
-    }
-    for (const [view, schema] of declared) {
-      if (schema && !matched.has(view)) throw new Error(`插件 ${plugin.id} 缺少视图 ${view}`)
-    }
-  }
+  validateRenderers(applications, groups, catalog)
+  await writeFile(new URL('packages.d.ts', directory), declarations.join('\n'))
   await writeFile(new URL('registry.ts', directory), source)
-  return { plugins, groups }
+  return { applications, groups }
 }
 
 export async function buildWorkspace() {

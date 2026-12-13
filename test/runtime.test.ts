@@ -3,15 +3,15 @@ import assert from 'node:assert/strict'
 import { createRuntime, CODES, defineTool, object, string, type SessionProfile, type ReadContext } from '../src/index.ts'
 import { createTestHostPort, createMemoryStore } from '../src/testing/host.ts'
 import { createDemoDomain } from '../workspace/compose.ts'
-import createWeatherPlugin from '../plugins/weather/plugin.ts'
-import { fixtureForecast } from '../plugins/weather/fixture.ts'
+import createWeatherCapability from '../capabilities/weather/capability.ts'
+import { fixtureForecast } from '../capabilities/weather/fixture.ts'
 import { app, stamp, form, open } from './support/runtime.ts'
 
 test('从任务临时预览天气，不传递办理入口，返回后保留草稿', async t => {
   const a = app(t)
   const { ws, agent } = await a.task()
-  const weather = a.domain.plugins.find(p => p.id === 'weather')!.tools[1]
-  const fixture = createWeatherPlugin({ load: fixtureForecast }).tools[1]
+  const weather = a.domain.applications.flatMap(app => app.capabilities).find(p => p.id === 'weather')!.tools[1]
+  const fixture = createWeatherCapability({ load: fixtureForecast }).tools[1]
   let context: ReadContext | undefined
   weather.resolver.resolve = async (input, ctx) => {
     context = ctx
@@ -79,7 +79,7 @@ for (const surface of [false, true]) test('异步取数期间撤权，结果不�
     surface: surface ? { id: 'demo', kind: 'view', rendererId: 'demo', title: '示例', dataSchema: data } : undefined,
     toAgent: () => ({}),
   })
-  const runtime = createRuntime({ host, namespace: 'test', plugins: [{ id: 'demo', tools: [tool] }],
+  const runtime = createRuntime({ host, namespace: 'test', applications: [{ id: 'demo', name: 'Demo', capabilities: [{ id: 'demo', tools: [tool] }] }],
     identity: async () => ({ accountId: '1' }), onEvent: event => events.push(event) })
   const ref = await runtime.openFree({ tools: ['slow'], context: {}, skills: [] })
   const result = await runtime.agentFor(ref).invoke({ toolId: tool.id, args: {} })
@@ -96,7 +96,7 @@ test('无业务动作的本地表单使用常量 Resolver 并可独立建议', a
       fields: object({ name: string() }), agentFields: ['name'], actions: [] },
     toAgent: () => ({}),
   })
-  const runtime = createRuntime({ host: createTestHostPort(), namespace: 'local', plugins: [{ id: 'options', tools: [tool] }],
+  const runtime = createRuntime({ host: createTestHostPort(), namespace: 'local', applications: [{ id: 'demo', name: 'Demo', capabilities: [{ id: 'options', tools: [tool] }] }],
     identity: async () => ({ accountId: '1' }) })
   const profile: SessionProfile = { tools: [tool.id], context: {}, skills: [] }
   const ref = await runtime.openFree(profile)

@@ -15,9 +15,9 @@ import { createTestHostPort } from '../src/testing/host.ts'
 import { createDemoDomain } from '../workspace/compose.ts'
 import { WORKSPACE, callJson } from './support/hello.ts'
 
-/** 声明了 selection 的面（files 插件：noun=文件，max=20）。 */
+/** 声明了 selection 的面（files 能力：noun=文件，max=20）。 */
 const SURFACE = 'files.browse'
-/** 示例里有面、但没声明 selection 的面：hello 插件只读一句话，没有可选中对象。 */
+/** 示例里有面、但没声明 selection 的面：hello 能力只读一句话，没有可选中对象。 */
 const PLAIN_SURFACE = 'hello.world'
 
 // ───────────────────────── 脚手架 ─────────────────────────

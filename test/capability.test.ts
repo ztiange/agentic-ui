@@ -1,17 +1,17 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createRuntime, defineTool, definePlugin, object, string, type Tool, type Plugin, type Form } from '../src/index.ts'
+import { createRuntime, defineTool, defineCapability, object, string, type Tool, type Capability, type Form } from '../src/index.ts'
 import { createTestHostPort } from '../src/testing/host.ts'
-import { createHelloWorldPlugin } from '../plugins/hello-world/plugin.ts'
-import { createTicketsPlugin } from '../plugins/tickets/plugin.ts'
+import { createHelloWorldCapability } from '../capabilities/hello-world/capability.ts'
+import { createTicketsCapability } from '../capabilities/tickets/capability.ts'
 import { createMockTickets } from '../workspace/mock-tickets.ts'
 
-function setup(...plugins: Plugin[]) {
-  return createRuntime({ host: createTestHostPort(), namespace: 'demo', plugins,
+function setup(...capabilities: Capability[]) {
+  return createRuntime({ host: createTestHostPort(), namespace: 'demo', applications: [{ id: 'demo', name: 'Demo', capabilities }],
     identity: async () => ({ accountId: 'test' }) })
 }
-const hello = createHelloWorldPlugin()
-const tickets = createTicketsPlugin(createMockTickets('test'))
+const hello = createHelloWorldCapability()
+const tickets = createTicketsCapability(createMockTickets('test'))
 const view = hello.tools[0]
 const ticket = tickets.tools[0]
 const form = ticket.surface as Form
@@ -22,7 +22,7 @@ test('Tool 决定读取方式，同一 Surface 可以被两个 Tool 引用', asy
     ...view, id: 'alternate',
     resolver: { ...view.resolver, resolve: () => ({ data: { message: '另一来源', opens: 1, at: '2026' } }) },
   })
-  const runtime = setup(definePlugin({ id: 'common', tools: [view, alternate] }))
+  const runtime = setup(defineCapability({ id: 'common', tools: [view, alternate] }))
   assert.equal(runtime.surfaces.length, 1)
   const ref = await runtime.openFree({ tools: [view.id, alternate.id], skills: [], context: {} })
   const agent = runtime.agentFor(ref)
@@ -52,13 +52,36 @@ test('普通文字工具只返回模型投影，保持工作区不变', async ()
 test('失败安装不改变旧目录，冲突在注册宿主前发现', () => {
   const runtime = setup(hello)
   const before = runtime.toolSpecs()
-  assert.throws(() => runtime.install(hello), /重复插件/)
-  assert.throws(() => runtime.install({ id: 'another', tools: [view] }), /工具重名/)
-  assert.throws(() => runtime.install({ id: 'empty', tools: [] }), /缺少工具/)
+  assert.throws(() => runtime.install({ id: 'demo', name: 'Demo', capabilities: [hello] }), /重复应用/)
+  assert.throws(() => runtime.install({ id: 'other', name: 'Other', capabilities: [hello] }), /重复能力/)
+  assert.throws(() => runtime.install({ id: 'other', name: 'Other', capabilities: [] }), /缺少能力/)
+  assert.throws(() => runtime.install({ id: 'other', name: 'Other', skills: [' '], capabilities: [tickets] }), /技能无效/)
+  assert.throws(() => runtime.install({ id: 'other', name: 'Other', capabilities: [{ id: 'another', tools: [view] }] }), /工具重名/)
+  assert.throws(() => runtime.install({ id: 'other', name: 'Other', capabilities: [{ id: 'empty', tools: [] }] }), /缺少工具/)
   assert.deepEqual(runtime.toolSpecs(), before)
 })
 
-test('引用同 ID 的另一份界面或占用另一插件组件时拒绝装配', () => {
+test('应用技能按会话工具权限合并，跨应用去重，撤权即时生效', async t => {
+  let tools = [view.id, ticket.id]
+  const host = createTestHostPort({ policyFor: () => ({ tools }) })
+  const runtime = createRuntime({
+    host, namespace: 'test', identity: async () => ({ accountId: 'test' }),
+    applications: [{ id: 'demo', name: 'Demo', skills: ['shared', 'welcome'], capabilities: [hello] }],
+  })
+  runtime.install({ id: 'support', name: 'Support', skills: ['shared', 'billing'], capabilities: [tickets] })
+  t.after(runtime.mount())
+  const both = await runtime.openFree({ context: {}, skills: ['shared', 'extra'], tools })
+  const one = await runtime.openFree({ context: {}, skills: [], tools: [ticket.id] })
+  const external = await host.session.create({ title: 'DSH', workspace: '' })
+  assert.match(host.renderPrompt(both.sessionId), /会话技能 shared、welcome、billing、extra$/)
+  assert.match(host.renderPrompt(one.sessionId), /会话技能 shared、billing$/)
+  assert.match(host.renderPrompt(external), /会话技能 shared、welcome、billing$/)
+  tools = [view.id]
+  assert.doesNotMatch(host.renderPrompt(both.sessionId), /billing/)
+  assert.doesNotMatch(host.renderPrompt(one.sessionId), /会话技能/)
+})
+
+test('引用同 ID 的另一份界面或占用另一能力组件时拒绝装配', () => {
   const surface = view.surface!
   const clone = { ...view, id: 'another', surface: { ...surface } }
   assert.throws(() => setup(hello, { id: 'demo', tools: [clone] }), /界面 ID 冲突/)

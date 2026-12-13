@@ -1,5 +1,5 @@
 /** 可选任务入口。列表顺序和办结状态来自业务服务。 */
-import type { Fields, ToolRef } from './plugin.ts'
+import type { Fields, ToolRef } from './application.ts'
 import type { Runtime, SessionProfile, SessionRef, ScopedSessionSpec } from './runtime.ts'
 import { AgenticError, CODES } from './protocol.ts'
 

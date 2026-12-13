@@ -1,4 +1,4 @@
-/** 插件契约。业务端的引用只在服务端使用，插件无需了解会话宿主和任务。 */
+/** 能力契约。业务端的引用只在服务端使用，能力无需了解会话宿主和任务。 */
 import type { Schema } from './schema.ts'
 export type Fields = Record<string, unknown>
 type MaybePromise<T> = T | Promise<T>
@@ -72,7 +72,14 @@ export interface Tool<I extends Fields = Fields, D extends Fields = Fields> {
   surface?: Surface<D>
   toAgent(data: D): Fields
 }
-export interface Plugin {
+export interface Application {
+  id: string
+  name: string
+  description?: string
+  skills?: readonly string[]
+  capabilities: readonly Capability[]
+}
+export interface Capability {
   id: string
   tools: readonly Tool[]
 }
@@ -84,4 +91,5 @@ export function defineTool<I extends Fields, D extends Fields>(tool: Tool<I, D>)
 export function defineAction<I extends Fields, O extends Fields>(action: Action<I, O>): Action<I, O> {
   return action
 }
-export function definePlugin<const P extends Plugin>(plugin: P): P { return plugin }
+export function defineCapability<const P extends Capability>(capability: P): P { return capability }
+export function defineApplication<const A extends Application>(application: A): A { return application }

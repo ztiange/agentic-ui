@@ -2,7 +2,7 @@
 
 一个允许 Agent 在确定性业务边界内，通过自然语言与结构化交互协同完成业务任务的框架。
 
-[三模块设计与 UML](design/agentic-ui/modules.md) · [天气与工单示例](design/agentic-ui/plugin-examples.md) · [完整示例代码](design/agentic-ui/examples/plugin-walkthrough.ts)
+[三模块设计与 UML](design/agentic-ui/modules.md) · [天气与工单示例](design/agentic-ui/capability-examples.md) · [完整示例代码](design/agentic-ui/examples/capability-walkthrough.ts)
 
 ## 本地运行
 
@@ -12,11 +12,11 @@
 pnpm install
 npm run typecheck
 npm test
-node design/agentic-ui/examples/plugin-walkthrough.ts
+node design/agentic-ui/examples/capability-walkthrough.ts
 npm run demo
 ```
 
-打开[开发页](http://127.0.0.1:7802/ui/)。开发页以按钮模拟模型选择工具，实际使用相同的插件、运行时和 HTTP 协议。可按以下顺序验证。
+打开[开发页](http://127.0.0.1:7802/ui/)。开发页以按钮模拟模型选择工具，实际使用相同的能力、运行时和 HTTP 协议。可按以下顺序验证。
 
 1. 点击「查看工单 T-1001」，填写并保存备注。直接打开只有保存备注权限。
 2. 点击待办「发票抬头需要修改」。同一张表单显示刚才的备注，多出分诊动作。填写新内容并点击「保存草稿」，切换到第二项再回来，检查会话 ID 和草稿。
@@ -32,10 +32,11 @@ classDiagram
   direction LR
   TaskDriver ..> Runtime : openScoped
   TaskDriver ..> ToolRef : 任务类型映射
-  Runtime ..> Plugin : install
+  Runtime ..> Application : install
+  Application *-- Capability
   Runtime *-- Session
   Session *-- WorkspaceState
-  Plugin *-- Tool
+  Capability *-- Tool
   Tool ..|> ToolRef
   Tool *-- Resolver
   Tool --> "0..1" Surface
@@ -47,19 +48,39 @@ classDiagram
 
 | 入口 | 职责 |
 |---|---|
-| [插件契约](src/plugin.ts) | Plugin 按业务组织 Tool。Resolver 定义输入和显示数据，`toAgent` 单独投影模型可见数据。Form 的每个 Action 拥有独立的输入校验及 Executor。 |
-| [运行时](src/runtime.ts) | 安装插件，按会话分派，分别提供 `agentFor` 和 `workspaceFor`。从[目录](src/runtime/catalog.ts)生成模型工具清单和渲染器索引。 |
+| [应用契约](src/application.ts) | Application 组合 Capability 并声明公共技能。Capability 按业务组织 Tool。Resolver 定义输入和显示数据，`toAgent` 单独投影模型可见数据。Form 的每个 Action 拥有独立的输入校验及 Executor。 |
+| [运行时](src/runtime.ts) | 安装应用，按会话分派，分别提供 `agentFor` 和 `workspaceFor`。从[目录](src/runtime/catalog.ts)生成模型工具清单和渲染器索引。 |
 | [会话](src/runtime/sessions.ts) | `openFree` 新建漫游会话。`openScoped` 以命名空间、工作区、账户和 Scope 定位默认会话，重新核实入口与授权。宿主可以接入 KV 保存主题索引和草稿。 |
 | [工作区](src/runtime/workspace.ts) | 一条会话保持一个主界面。临时 View 可返回表单，文字查询不切换页面。[提交处理](src/runtime/forms.ts)校验动作、材料、版本及一次性确认。 |
 | [任务驱动](src/task-driver.ts) | 可选。通过 TaskService 读取待办，按 TaskRoute 找到 Tool，交给 `openScoped`。直接打开工单无需启动任务驱动。 |
-| [宿主装配](workspace/compose.ts) | 连接插件和[模拟业务端](workspace/mock-tickets.ts)。[待办导航](workspace/tasks.ts)由宿主按需挂载。接入其他后端实现 TicketService 和 TaskService 即可。 |
+| [宿主装配](workspace/compose.ts) | 连接能力和[模拟业务端](workspace/mock-tickets.ts)。[待办导航](workspace/tasks.ts)由宿主按需挂载。接入其他后端实现 TicketService 和 TaskService 即可。 |
 
-### 添加插件
+### 接入应用和能力
 
-1. 在 `plugins/<id>/schema.ts` 定义界面数据契约，在 `plugin.ts` 默认导出插件或工厂。使用 `definePlugin`、`defineTool` 和 `defineAction`。Tool ID 直接作为模型工具名。
-2. 若有界面，在同目录 `client.tsx` 用 `defineRenderer` 声明组件和共享数据契约。浏览器只加载客户端和共享契约。参考 [Hello](plugins/hello-world/plugin.ts)、[天气](plugins/weather/plugin.ts)、[工单](plugins/tickets/plugin.ts)。
-3. 在 [enabled.json](workspace/enabled.json) 中启用目录 ID。`npm run build` 会校验重复 ID、组件归属、输入示例及两端数据契约。服务端依赖由 [catalog.ts](workspace/catalog.ts) 与组合根注入。
+[应用清单](workspace/enabled.json) 中的 `demo` 组合问候、天气、行情、文件四种能力，`support` 提供工单能力。一个会话可以同时使用两个应用的工具。详见[应用装配和权限](design/agentic-ui/modules.md#application)。
+
+从旧接口迁移时，把 `Plugin` 和 `definePlugin` 改为 `Capability` 和 `defineCapability`，从 `agentic-ui/application` 或包根导入。将原 `plugins` 数组放到应用的 `capabilities` 中，通过 `createRuntime({ ...options, applications: [app] })` 或挂载前的 `runtime.install(app)` 登记应用。DSH 仍用原来的插件安装命令。
+
+1. 在 `capabilities/<id>/schema.ts` 定义界面数据契约，在 `capability.ts` 默认导出能力或工厂。使用 `defineCapability`、`defineTool` 和 `defineAction`。Tool ID 直接作为模型工具名。
+2. 若有界面，在同目录 `client.tsx` 用 `defineRenderer` 声明组件和共享数据契约。浏览器只加载客户端和共享契约。参考 [Hello](capabilities/hello-world/capability.ts)、[天气](capabilities/weather/capability.ts)、[工单](capabilities/tickets/capability.ts)。
+3. 在 [enabled.json](workspace/enabled.json) 的目标应用中把目录 ID 加入 `capabilities`。`npm run build` 会校验重复 ID、组件归属、输入示例及两端数据契约。服务端依赖由 [catalog.ts](workspace/catalog.ts) 与组合根注入。
 4. 独立接入时可调用 [verifyInvariants](src/invariants.ts) 验证工具、显示目标和建议边界。它会在指定测试会话打开页面和忽略建议，业务提交与确认另有[端到端测试](test/tickets.e2e.test.ts)。
+
+### 在其他项目开发插件
+
+在 Codex 中使用 [Agentic UI 插件开发 Skill](skills/agentic-ui-plugin-development/SKILL.md)。根目录安装依赖后执行 `npm run pack:skill`，把 `dist/agentic-ui-plugin-development.zip` 解压到 `~/.codex/skills/`。分发包内含 SDK 和创建脚本，在其他项目中也能独立运行。新会话中可以这样调用。
+
+> 使用 $agentic-ui-plugin-development，把当前项目的订单服务接到 Agentic UI。支持按编号查询、打开详情和确认后填写备注，打包成可供 DSH 加载的插件。
+
+一个 npm 包对应一个 Application，可包含多个 Capability。业务项目用 [SDK](sdk/README.md) 编写应用工厂和 React 组件。构建后，同一份 `.tgz` 可以交给开发页，也可以通过 `dsh plugin add` 装入有工作台的 DSH profile。
+
+```sh
+pnpm install
+pnpm --dir examples/dsh-tickets install
+npm run pack:example
+```
+
+产物在 `dist/` 下，包括 SDK 和[工单回访应用](examples/dsh-tickets/)。[独立开发和安装步骤](sdk/README.md)包含两种加载方式、开发时的目录链接和表单验收方法。
 
 ## 从一句话到提交
 
@@ -139,11 +160,11 @@ npm run demo:dsh
 
 - [服务端](workspace/dsh/index.js)在 DSH 完成认证后为当前演示操作员登记会话。普通 DSH 会话保留原工具。文字模式只安装查询工具。图形模式可在对话中要求「依次处理当前待办」，由宿主导航工具 `open_pending_tasks` 唤起首项。
 - [客户端](workspace/dsh/src/client/index.tsx)左侧展示工作区，右侧保留 DSH 原生会话。点击待办同时切换两侧。点击「A · 交互视图」可回到漫游会话。
-- 模型使用 DSH 保存的默认 `DEEPSEEK_API_KEY`。插件不读取或保存密钥。调用模型会消耗该账号额度。
-- 当前示例是单操作员内存环境。Profile 的上下文和技能名会进入提示词，工具按白名单注册。生产宿主需落实账户和工作区隔离、会话索引持久化、真实技能加载及业务授权。DSH 自有历史由 DSH 管理。
+- 模型使用 DSH 保存的默认 `DEEPSEEK_API_KEY`。DSH 插件不读取或保存密钥。调用模型会消耗该账号额度。
+- 当前示例是单操作员内存环境。会话上下文、应用与会话的技能名会进入提示词，工具按白名单注册。生产宿主需落实账户和工作区隔离、会话索引持久化、真实技能加载及业务授权。DSH 自有历史由 DSH 管理。
 
 ## 其他示例
 
-- [天气](plugins/weather/)默认查询 Open-Meteo。上海使用固定坐标，其他城市先请求地理编码。离线可用 `AGENTICUI_WEATHER_SOURCE=fixture npm run demo` 查看上海样例。图形模式和文字模式共用 Resolver。
-- [行情](plugins/quotes/)按 `symbols` 读取腾讯行情快照，区分未识别、无数据和超过上限的标的。网络失败时返回错误。测试使用离线样本。
-- [文件](plugins/files/)只读取项目根内的目录信息。使用 `path` 和 `ext` 过滤，每次最多引用 20 项，加入对话后可预览或移除。
+- [天气](capabilities/weather/)默认查询 Open-Meteo。上海使用固定坐标，其他城市先请求地理编码。离线可用 `AGENTICUI_WEATHER_SOURCE=fixture npm run demo` 查看上海样例。图形模式和文字模式共用 Resolver。
+- [行情](capabilities/quotes/)按 `symbols` 读取腾讯行情快照，区分未识别、无数据和超过上限的标的。网络失败时返回错误。测试使用离线样本。
+- [文件](capabilities/files/)只读取项目根内的目录信息。使用 `path` 和 `ext` 过滤，每次最多引用 20 项，加入对话后可预览或移除。

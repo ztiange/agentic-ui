@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 import { randomUUID } from 'node:crypto'
-import type { Fields, Tool, Form, Binding } from '../plugin.ts'
+import type { Fields, Tool, Form, Binding } from '../application.ts'
 import type { SessionPolicy } from '../ports.ts'
 import { AgenticError, CODES, EVENTS } from '../protocol.ts'
 import { available, checkDraft, checkStamp, executeForm, stale, writable,

@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util'
-import type { Plugin, Tool, Surface, Form, Fields, Action } from '../plugin.ts'
+import type { Application, Capability, Tool, Surface, Form, Fields, Action } from '../application.ts'
 import type { Schema } from '../schema.ts'
 import { AgenticError, CODES } from '../protocol.ts'
 import { jsonSchemaOf, validateFieldList, SELECTION_MAX } from '../registry.ts'
@@ -32,24 +32,41 @@ function checkForm(form: Form) {
   }
 }
 
-/** 所有索引都从 Plugin.tools 单向建立，安装失败不会修改现有目录。 */
-export function collectPlugins(plugins: readonly Plugin[]) {
+/** 所有索引都从 Capability.tools 单向建立，安装失败不会修改现有目录。 */
+export function collectApplications(applications: readonly Application[]) {
+  const appIds = new Set<string>()
   const ids = new Set<string>()
   const tools = new Map<string, Tool>()
   const surfaces = new Map<string, Surface>()
   const renderers = new Map<string, Map<string, Schema>>()
   const owners = new Map<string, string>()
-  for (const plugin of plugins) {
-    checkId(plugin?.id)
-    if (ids.has(plugin.id)) invalid('重复插件 ' + plugin.id)
-    ids.add(plugin.id)
-    if (!Array.isArray(plugin.tools) || !plugin.tools.length) invalid(plugin.id + ' 缺少工具')
+  const skillsByTool = new Map<string, readonly string[]>()
+  for (const app of applications) {
+    checkId(app?.id)
+    if (appIds.has(app.id)) invalid('重复应用 ' + app.id)
+    appIds.add(app.id)
+    if (typeof app.name !== 'string' || !app.name.trim()) invalid(app.id + ' 缺少应用名称')
+    if (app.description !== undefined && typeof app.description !== 'string') invalid(app.id + ' 应用描述无效')
+    if (app.skills !== undefined && (!Array.isArray(app.skills) ||
+        app.skills.some(skill => typeof skill !== 'string' || !skill.trim()))) invalid(app.id + ' 应用技能无效')
+    if (!Array.isArray(app.capabilities) || !app.capabilities.length) invalid(app.id + ' 缺少能力')
+    const skills = app.skills?.slice() ?? []
+    for (const capability of app.capabilities) register(capability, skills)
+  }
+  return { tools, surfaces, renderers, skillsByTool }
+
+  function register(capability: Capability, skills: readonly string[]) {
+    checkId(capability?.id)
+    if (ids.has(capability.id)) invalid('重复能力 ' + capability.id)
+    ids.add(capability.id)
+    if (!Array.isArray(capability.tools) || !capability.tools.length) invalid(capability.id + ' 缺少工具')
     const views = new Map<string, Schema>()
-    renderers.set(plugin.id, views)
-    for (const tool of plugin.tools as Tool[]) {
+    renderers.set(capability.id, views)
+    for (const tool of capability.tools as Tool[]) {
       checkId(tool?.id)
       if (tools.has(tool.id)) invalid('工具重名 ' + tool.id)
       tools.set(tool.id, tool)
+      if (skills.length) skillsByTool.set(tool.id, skills)
       if (!tool.description?.trim() || typeof tool.resolver?.resolve !== 'function' ||
           typeof tool.toAgent !== 'function') invalid(tool.id + ' 工具声明不完整')
       checkSchema(tool.resolver.input, tool.id)
@@ -68,8 +85,8 @@ export function collectPlugins(plugins: readonly Plugin[]) {
       checkSchema(s.dataSchema, s.id)
       if (!isDeepStrictEqual(tool.resolver.output.fields, s.dataSchema.fields)) invalid(s.id + ' 输出契约不一致')
       const owner = owners.get(s.rendererId)
-      if (owner && owner !== plugin.id) invalid('视图 ' + s.rendererId + ' 重名')
-      owners.set(s.rendererId, plugin.id)
+      if (owner && owner !== capability.id) invalid('视图 ' + s.rendererId + ' 重名')
+      owners.set(s.rendererId, capability.id)
       const prior = views.get(s.rendererId)
       if (prior && !isDeepStrictEqual(prior.fields, s.dataSchema.fields)) invalid(s.rendererId + ' 输出契约冲突')
       views.set(s.rendererId, s.dataSchema)
@@ -79,7 +96,6 @@ export function collectPlugins(plugins: readonly Plugin[]) {
       }
     }
   }
-  return { tools, surfaces, renderers }
 }
 
 export function describeTool(tool: Tool) {

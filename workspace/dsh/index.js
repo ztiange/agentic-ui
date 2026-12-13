@@ -2,9 +2,9 @@
  * workspace 的 DSH 宿主插件：把框架的 UIHostPort 四端口接到 DSH 上，让**真模型**在**真会话**里调 UI 工具。
  *
  * 与 `workspace/run.ts` 的差别只有一处：那里是测试宿主，模型那一跳由 `/dev/tool` 按钮代替；
- * 这里宿主是 DSH，工具由模型自己决定调。框架与插件一字未改。
+ * 这里宿主是 DSH，工具由模型自己决定调。框架与业务能力一字未改。
  *
- * 启用清单和插件工厂由 workspace/compose.ts 装配。
+ * workspace/compose.ts 装配清单里的应用，DSH 业务插件通过 agenticUI 服务登记额外应用。
  *
  * 三处形状差必须由本文件兜住：
  *
@@ -15,6 +15,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { mountTasks } from '../tasks.ts'
+import { collectApplications } from '../../src/runtime/catalog.ts'
 import { createRuntime } from '../../src/index.ts'
 import { createDemoDomain } from '../compose.ts'
 import { serveExamples } from '../static.ts'
@@ -44,32 +45,69 @@ const render = (_args, value) => [{ type: 'text', text: JSON.stringify(value) }]
 export function apply(ctx) {
   const logger = typeof ctx.logger === 'function' ? ctx.logger('agenticui-workspace') : console
   // 单个已认证操作员。只有由服务端创建的工作台和主题会话能加入。
-  const state = { policies: new Map(), tools: [], allowed: () => [], sections: [] }
+  const state = { routes: new Map(), policies: new Map(), tools: [], allowed: () => [], sections: [] }
   const sessions = new Map()
   const port = createDshHostPort(ctx, state)
   const domain = createDemoDomain()
   port.session.create = ({ title, profile }) => createDemoSession(ctx, logger, state, 'scoped', profile.tools, title)
-  const host = createRuntime({
-    ...domain,
-    workspace: process.env.AGENTICUI_WORKSPACE ?? '/tmp/agenticui-workspace',
-    host: port,
-    onEvent: (event) => {
-      logger?.info?.(`[agentic] ${String(event.kind)}`)
+  // Cordis 先激活基础插件，再激活依赖它的业务包。第一次通过认证的请求才固定工具清单。
+  function checkApplications(applications) {
+    const catalog = collectApplications(applications)
+    if (catalog.tools.has('open_pending_tasks')) throw new Error('open_pending_tasks 是工作台保留工具')
+  }
+  checkApplications(domain.applications)
+  const external = new Set()
+  let host, navigation, dispose, queries
+  let stopped = false
+  ctx.provide('agenticUI', {
+    registerApplication(application) {
+      if (host || stopped) throw new Error('工作台已启动，变更应用后请重启 DSH')
+      checkApplications([...domain.applications, ...external, application])
+      external.add(application)
+      return () => {
+        if (external.delete(application) && host) shutdown()
+      }
     },
   })
 
-  const queries = host.toolSpecs().filter(tool => tool.kind === 'read').map(tool => tool.name)
-  let navigation
-  ctx.effect(() => {
-    const dispose = host.mount()
+  function start() {
+    if (host) return
+    host = createRuntime({
+      ...domain, applications: [...domain.applications, ...external],
+      workspace: process.env.AGENTICUI_WORKSPACE ?? '/tmp/agenticui-workspace',
+      host: port,
+      onEvent: event => logger?.info?.(`[agentic] ${String(event.kind)}`),
+    })
+    queries = host.toolSpecs().filter(tool => tool.kind === 'read').map(tool => tool.name)
+    dispose = host.mount()
     navigation = mountTasks(port, host, domain)
-    return () => {
-      navigation?.dispose()
-      state.policies.clear()
-      sessions.clear()
-      void dispose()
-    }
-  }, 'agenticui: agentic host')
+  }
+  function shutdown() {
+    if (stopped) return
+    stopped = true
+    state.policies.clear()
+    sessions.clear()
+    navigation?.dispose()
+    void dispose?.()
+  }
+  ctx.effect(() => shutdown, 'agenticui: agentic host')
+
+  function unavailable(res) {
+    return sendJson(res, 503, { ok: false, message: '应用配置已变化，请重启 DSH' })
+  }
+  for (const path of ['/agentic', '/agentic-tasks']) {
+    ctx.effect(() => ctx.webServer.register({
+      kind: 'prefix', path,
+      handler(req, res) {
+        if ((!host || stopped) && rejectUntrusted(ctx, req, res)) return
+        if (stopped) return unavailable(res)
+        start()
+        const handle = state.routes.get(path)
+        if (!handle) return sendJson(res, 404, { ok: false })
+        return handle(req, res)
+      },
+    }), 'agenticui: route ' + path)
+  }
 
   // 两个入口各自合并并发创建。模式由宿主解释，客户端不能传工具清单。
   ctx.effect(() => ctx.webServer.register({
@@ -84,7 +122,9 @@ export function apply(ctx) {
       if (req.method !== 'POST') return sendJson(res, 405, { ok: false, message: '只接受 POST 请求' })
       const mode = url.searchParams.get('mode') ?? 'visual'
       if (mode !== 'visual' && mode !== 'text') return sendJson(res, 400, { ok: false, message: '未知会话模式' })
+      if (stopped) return unavailable(res)
       try {
+        start()
         if (!sessions.has(mode)) {
           const pending = createDemoSession(ctx, logger, state, mode, queries).catch(error => {
             sessions.delete(mode)
@@ -248,7 +288,8 @@ function createDshHostPort(ctx, state) {
 
     http: {
       route(prefix, handler) {
-        return ctx.effect(() => ctx.webServer.register({ kind: 'prefix', path: prefix, handler }), `agenticui: route ${prefix}`)
+        state.routes.set(prefix, handler)
+        return () => state.routes.delete(prefix)
       },
       fence(req, res) {
         return rejectUntrusted(ctx, req, res)

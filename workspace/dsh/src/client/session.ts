@@ -45,21 +45,26 @@ export function useSessionReference(
       setReference(null)
       return
     }
-    let next: SessionRef
-    try {
-      next = client.sessions.retain(sessionId as never, { source: REFERENCE_SOURCE })
-    } catch (error) {
+    let cancelled = false
+    const acquire = async () => {
+      const sessions = client.sessions
+      if (sessions.list.getSnapshot().byId[sessionId] === undefined) {
+        await sessions.refresh()
+        if (cancelled) return
+      }
+      const next = sessions.retain(sessionId as SessionRef['sessionId'], { source: REFERENCE_SOURCE })
+      const previous = live.current
+      live.current = next
+      setReference(next)
+      if (previous !== null) stepping.current.push(previous)
+    }
+    void acquire().catch(error => {
+      if (cancelled) return
       onError(`会话 ${sessionId} 无法打开：${error instanceof Error ? error.message : String(error)}`)
       setReference(null)
-      return
-    }
-    const previous = live.current
-    live.current = next
-    setReference(next)
-    if (previous !== null) stepping.current.push(previous)
-    if (client.sessions.list.getSnapshot().byId[sessionId] === undefined) {
-      // host 建的会话在客户端目录里可能还没有：拉一次，让原生历史与标题跟上
-      void client.sessions.refresh().catch(() => {})
+    })
+    return () => {
+      cancelled = true
     }
   }, [sessionId, ctx, onError])
 
@@ -85,7 +90,7 @@ export function useSessionReference(
     [],
   )
 
-  return reference
+  return reference?.sessionId === sessionId ? reference : null
 }
 
 function releaseQuietly(reference: SessionRef): void {

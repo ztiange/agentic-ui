@@ -1,0 +1,4 @@
+interface:
+  display_name: "Agentic UI 插件开发"
+  short_description: "在业务项目中开发 Agentic UI 应用插件，打包并验证 DSH 会话集成"
+  default_prompt: "使用 $agentic-ui-plugin-development 为当前项目开发可在 Agentic UI 和 DSH 中加载的业务插件，并验证安装包。"

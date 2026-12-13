@@ -50,11 +50,11 @@
 
 ### 4.1 从 Hello 扩展到 Weather
 
-[Weather](../../plugins/weather/plugin.ts) 只声明一次输入、输出和取数逻辑。设置 `query: { name, description }` 后，框架从同一份声明生成配套的文字工具。此时输出契约必须包含必填字符串 `summary`。文字工具只返回摘要，视图工具返回派发状态、编号、面和摘要。完整数据随导航发往当前会话。客户端挂载失败时可以直接显示摘要。
+[Weather](../../capabilities/weather/capability.ts) 只声明一次输入、输出和取数逻辑。设置 `query: { name, description }` 后，框架从同一份声明生成配套的文字工具。此时输出契约必须包含必填字符串 `summary`。文字工具只返回摘要，视图工具返回派发状态、编号、面和摘要。完整数据随导航发往当前会话。客户端挂载失败时可以直接显示摘要。
 
 在 `defineView` 声明 `selection: { noun, max }` 后，组件通过 `selected` 读取当前面的待发引用，用 `saveSelection(items)` 整体替换。传空数组清除。组件自己管理日期切换等本地状态。宿主只处理明确提交的引用。服务端的 `selectionOf(sessionId)` 和 `selectionSectionOf(sessionId)` 分别提供结构化快照和提示词预览，均不消费引用。
 
-[浏览器入口](../../plugins/weather/client.tsx)的 `examples` 可以声明 `queryTool`。开发页优先使用该会话获准调用的视图工具，只获准查询时复用同一组示例参数。构建会检查示例中的工具是否与服务端声明一致。
+[浏览器入口](../../capabilities/weather/client.tsx)的 `examples` 可以声明 `queryTool`。开发页优先使用该会话获准调用的视图工具，只获准查询时复用同一组示例参数。构建会检查示例中的工具是否与服务端声明一致。
 
 ### 4.2 从行情和文件看字段选择
 
@@ -66,7 +66,7 @@
 | 条目类型 | `oneOf('dir', 'file').required()` | TypeScript 推导字面量联合，运行时拒绝其他值 |
 | 行情缺失 | `nullable(decimal())` | 字段必须存在，允许有限数字或明确的 `null`，零仍显示为零 |
 
-默认严格解析输入。为兼容旧行情工具的调用方，Quotes 使用 `inputMode: 'partial'` 先清理无效项、截断超长字符串，再校验结果。文件路径保持严格校验，业务侧还要确认最终解析到的目录仍在项目根内。完整组件可直接对照 [Quotes](../../plugins/quotes/client.tsx) 与 [Files](../../plugins/files/client.tsx)。
+默认严格解析输入。为兼容旧行情工具的调用方，Quotes 使用 `inputMode: 'partial'` 先清理无效项、截断超长字符串，再校验结果。文件路径保持严格校验，业务侧还要确认最终解析到的目录仍在项目根内。完整组件可直接对照 [Quotes](../../capabilities/quotes/client.tsx) 与 [Files](../../capabilities/files/client.tsx)。
 
 ## 5. 落点
 

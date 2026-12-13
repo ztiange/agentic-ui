@@ -72,7 +72,7 @@ function configure(session, name, defaults = {}) {
 
 function controls(session) {
   const { specs } = session
-  if (!specs.length) note('当前启用的插件没有提供文字查询工具。')
+  if (!specs.length) note('当前启用的能力没有提供文字查询工具。')
   $('tool').replaceChildren(...specs.map(spec => new Option(spec.name, spec.name)))
   const examples = DEMO_UTTERANCES.flatMap(item => {
     const spec = specs.find(s => s.surfaceId === item.surfaceId) ?? specs.find(s => s.name === item.queryTool)
@@ -259,7 +259,7 @@ async function openSession(id, mode) {
       log('事件流已连 · ' + id)
       // 先订阅再读快照，避免在切换和断线期间丢失引用变化。
       const previous = session.selection
-      request((dev ? '/dev/tools' : '/agentic-workspace/selection') + query).then(data => {
+      request((dev ? '/dev/tools' : '/agentic/workspace') + query).then(data => {
         if (session !== active || session.selection !== previous) return
         if (data.selection || previous) selection(session, data.selection ?? { items: [], surface: null })
       }).catch(error => {

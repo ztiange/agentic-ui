@@ -4,14 +4,15 @@ import type { Runtime, SessionRef } from '../src/runtime.ts'
 import type { UIHostPort } from '../src/ports.ts'
 import { AgenticError } from '../src/protocol.ts'
 import { sendJson, sendError, readJsonBody, requireText, methodNotAllowed } from '../src/http.ts'
-import type { createTicketsPlugin } from '../plugins/tickets/plugin.ts'
+import type { createTicketsCapability } from '../capabilities/tickets/capability.ts'
 import type { createDemoDomain } from './compose.ts'
 
 export function mountTasks(port: UIHostPort, runtime: Runtime, domain: ReturnType<typeof createDemoDomain>) {
   const enabled = runtime.toolSpecs().map(t => t.name)
-  const plugin = domain.plugins.find((plugin): plugin is ReturnType<typeof createTicketsPlugin> => plugin.id === 'tickets')
-  if (!plugin) return
-  const [ticketOpen] = plugin.tools
+  const capability = domain.applications.find(app => app.id === 'support')?.capabilities
+    .find((item): item is ReturnType<typeof createTicketsCapability> => item.id === 'tickets')
+  if (!capability) return
+  const [ticketOpen] = capability.tools
   const driver = createTaskDriver(domain.tasks, runtime)
   driver.register({
     taskType: 'ticket.triage', tool: ticketOpen, mapInput: () => ({}),

@@ -89,7 +89,7 @@ export const CODES = Object.freeze({
   notReady: 'not-ready',
   /** 领域后端不可达或返回了看不懂的东西 */
   domainError: 'domain-error',
-  /** 面插件或插件组合的形状不合法（装配期） */
+  /** 应用或能力定义的形状不合法（装配期） */
   badPlugin: 'bad-plugin',
 })
 

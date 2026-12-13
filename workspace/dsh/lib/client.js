@@ -30,7 +30,7 @@ __export(index_exports, {
   name: () => name
 });
 module.exports = __toCommonJS(index_exports);
-var import_react8 = require("react");
+var import_react9 = require("react");
 
 // ../../src/protocol.ts
 var PROTOCOL_VERSION = 4;
@@ -119,7 +119,7 @@ var CODES = Object.freeze({
   notReady: "not-ready",
   /** 领域后端不可达或返回了看不懂的东西 */
   domainError: "domain-error",
-  /** 面插件或插件组合的形状不合法（装配期） */
+  /** 应用或能力定义的形状不合法（装配期） */
   badPlugin: "bad-plugin"
 });
 
@@ -536,7 +536,10 @@ function messageOf(error) {
   return error instanceof Error ? error.message : String(error);
 }
 
-// ../../plugins/hello-world/schema.ts
+// src/client/views.tsx
+var import_react5 = require("react");
+
+// ../../capabilities/hello-world/schema.ts
 var greeting = object({
   message: string().required(),
   name: string().maxLength(40),
@@ -544,7 +547,7 @@ var greeting = object({
   at: string().required()
 });
 
-// ../../plugins/hello-world/client.tsx
+// ../../capabilities/hello-world/client.tsx
 var import_jsx_runtime = require("react/jsx-runtime");
 var client_default = defineRenderer({
   id: "hello",
@@ -578,7 +581,7 @@ var client_default = defineRenderer({
   }
 });
 
-// ../../plugins/weather/schema.ts
+// ../../capabilities/weather/schema.ts
 var day = object({
   date: string().required(),
   condition: string().required(),
@@ -601,10 +604,10 @@ function describeDay(item) {
   return `${item.date} ${item.condition} ${item.low} 至 ${item.high}°C，降水概率 ${item.rain}%`;
 }
 
-// ../../plugins/weather/WeatherCard.tsx
+// ../../capabilities/weather/WeatherCard.tsx
 var import_react2 = require("react");
 
-// ../../plugins/weather/style.client.ts
+// ../../capabilities/weather/style.client.ts
 var css = `
 .wf { flex:none; container-type:inline-size; background:white; color:#203454; border:1px solid #d9e3ef; border-radius:18px; overflow:hidden; font:14px/1.4 system-ui,sans-serif; font-variant-numeric:tabular-nums; text-align:left; box-shadow:0 6px 24px #213a6510 }
 .wf * {box-sizing:border-box}
@@ -653,7 +656,7 @@ var css = `
 }
 `;
 
-// ../../plugins/weather/WeatherCard.tsx
+// ../../capabilities/weather/WeatherCard.tsx
 var import_jsx_runtime2 = require("react/jsx-runtime");
 function Sky({ icon, large = false }) {
   const sun = icon === "sun" || icon === "partly";
@@ -806,7 +809,7 @@ function WeatherCard({ data, selected, saveSelection: saveSelection2 }) {
   ] });
 }
 
-// ../../plugins/weather/client.tsx
+// ../../capabilities/weather/client.tsx
 var client_default2 = defineRenderer({
   id: "weather.forecast",
   schema: forecast,
@@ -814,7 +817,7 @@ var client_default2 = defineRenderer({
   component: WeatherCard
 });
 
-// ../../plugins/quotes/schema.ts
+// ../../capabilities/quotes/schema.ts
 var MAX_SYMBOLS = 8;
 var quote = object({
   symbol: string().required(),
@@ -843,7 +846,7 @@ var board = object({
   opens: integer().min(1).required()
 });
 
-// ../../plugins/quotes/client.tsx
+// ../../capabilities/quotes/client.tsx
 var import_jsx_runtime3 = require("react/jsx-runtime");
 var columns = ["名称 / 代码", "最新", "涨跌", "涨跌幅", "今开", "最高", "最低", "成交额"];
 function price(value, signed = false, unit = "") {
@@ -923,10 +926,10 @@ var styles = `
 }
 `;
 
-// ../../plugins/files/client.tsx
+// ../../capabilities/files/client.tsx
 var import_react3 = require("react");
 
-// ../../plugins/files/schema.ts
+// ../../capabilities/files/schema.ts
 var MAX_ENTRIES = 200;
 var entry = object({
   name: string({ trim: false }).required(),
@@ -946,7 +949,7 @@ var listing = object({
   at: string().required()
 });
 
-// ../../plugins/files/style.client.ts
+// ../../capabilities/files/style.client.ts
 var styles2 = `
 .agentic-files {container-type:inline-size;flex:none;overflow:hidden;border:1px solid #d9e3ef;border-radius:14px;background:#fff;color:#203454;font:13px/1.5 system-ui,sans-serif}
 .agentic-files header,.agentic-files footer>div {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;color:#556887;font-size:12px}
@@ -972,7 +975,7 @@ var styles2 = `
 @container (max-width:420px) { .agentic-files :is(th,td):last-child {display:none} }
 `;
 
-// ../../plugins/files/client.tsx
+// ../../capabilities/files/client.tsx
 var import_jsx_runtime4 = require("react/jsx-runtime");
 function size(bytes) {
   if (bytes === void 0) return "—";
@@ -1113,10 +1116,10 @@ var client_default4 = defineRenderer({
   examples: [{ surfaceId: "files.browse", say: "看看这个项目有哪些文件", args: {} }]
 });
 
-// ../../plugins/tickets/client.tsx
+// ../../capabilities/tickets/client.tsx
 var import_react4 = require("react");
 
-// ../../plugins/tickets/schema.ts
+// ../../capabilities/tickets/schema.ts
 var ticketInput = object({ ticketId: string().describe("工单号，例如 T-1001。已进入待办时可省略") });
 var ticket = object({
   id: string().required(),
@@ -1129,7 +1132,7 @@ var note = string().maxLength(500);
 var decision = oneOf("accepted", "rejected");
 var receipt = object({ id: string().required(), message: string().required() });
 
-// ../../plugins/tickets/client.tsx
+// ../../capabilities/tickets/client.tsx
 var import_jsx_runtime5 = require("react/jsx-runtime");
 function Editor({ sessionId, form }) {
   const actions = formActions(sessionId, form);
@@ -1264,10 +1267,54 @@ var groups = {
 };
 var renderers = Object.values(groups).flat();
 
+// src/client/registry.ts
+function createRendererRegistry(builtins) {
+  const applications = /* @__PURE__ */ new Map();
+  const listeners2 = /* @__PURE__ */ new Set();
+  let current = builtins;
+  function refresh() {
+    current = builtins.concat(...applications.values());
+    for (const notify of listeners2) notify();
+  }
+  function registerRenderers2(id, group) {
+    if (applications.has(id)) throw new Error("重复应用 " + id);
+    const ids = new Set(current.map((item) => item.id));
+    for (const renderer of group) {
+      if (!renderer.id || typeof renderer.render !== "function") throw new Error("无效的视图 " + id);
+      if (ids.has(renderer.id)) throw new Error("重复注册视图 " + renderer.id);
+      ids.add(renderer.id);
+    }
+    const owned = group.slice();
+    applications.set(id, owned);
+    refresh();
+    return () => {
+      if (applications.get(id) !== owned) return;
+      applications.delete(id);
+      refresh();
+    };
+  }
+  return {
+    registerRenderers: registerRenderers2,
+    snapshot: () => current,
+    subscribe(notify) {
+      listeners2.add(notify);
+      return () => {
+        listeners2.delete(notify);
+      };
+    }
+  };
+}
+
 // src/client/views.tsx
 var import_jsx_runtime6 = require("react/jsx-runtime");
-function viewOf(event) {
-  return renderers.find((renderer) => renderer.id === event?.target?.view) ?? null;
+var registry = createRendererRegistry(renderers);
+var registerRenderers = registry.registerRenderers;
+function useView(event) {
+  const available = (0, import_react5.useSyncExternalStore)(registry.subscribe, registry.snapshot);
+  return available.find((renderer) => renderer.id === event?.target?.view) ?? null;
+}
+function supportsStandalone(event) {
+  return !event || renderers.some((renderer) => renderer.id === event?.target?.view);
 }
 function UnknownView(props) {
   const summary = props.event?.target?.params?.summary;
@@ -1303,10 +1350,10 @@ var VIEW_STYLES = `
 `;
 
 // src/client/selection-dock.tsx
-var import_react6 = require("react");
+var import_react7 = require("react");
 
 // src/client/selection-store.ts
-var import_react5 = require("react");
+var import_react6 = require("react");
 var API = "/agentic";
 var EMPTY = { sessionId: null, surface: null, items: [] };
 var mirror = EMPTY;
@@ -1318,7 +1365,7 @@ function publish(next) {
   for (const listener of listeners) listener();
 }
 function useSelectionMirror() {
-  return (0, import_react5.useSyncExternalStore)(
+  return (0, import_react6.useSyncExternalStore)(
     (listener) => {
       listeners.add(listener);
       return () => {
@@ -1371,8 +1418,8 @@ async function saveSelection(ownerSessionId, surface, items) {
 var import_jsx_runtime7 = require("react/jsx-runtime");
 function SelectionDock(props) {
   const mirror2 = useSelectionMirror();
-  const [busy, setBusy] = (0, import_react6.useState)(false);
-  const [note2, setNote] = (0, import_react6.useState)(null);
+  const [busy, setBusy] = (0, import_react7.useState)(false);
+  const [note2, setNote] = (0, import_react7.useState)(null);
   const sessionId = typeof props.session?.sessionId === "string" ? props.session.sessionId : "";
   const active = mirror2.sessionId !== null && mirror2.items.length > 0 && mirror2.sessionId === sessionId;
   async function submit(items) {
@@ -1416,40 +1463,45 @@ function SelectionDock(props) {
 }
 
 // src/client/session.ts
-var import_react7 = require("react");
+var import_react8 = require("react");
 var REFERENCE_SOURCE = "helloWorkspace";
 function useSessionReference(ctx, sessionId, onError) {
-  const [reference, setReference] = (0, import_react7.useState)(null);
-  const live = (0, import_react7.useRef)(null);
-  const stepping = (0, import_react7.useRef)([]);
-  const drainable = (0, import_react7.useRef)([]);
-  (0, import_react7.useEffect)(() => {
+  const [reference, setReference] = (0, import_react8.useState)(null);
+  const live = (0, import_react8.useRef)(null);
+  const stepping = (0, import_react8.useRef)([]);
+  const drainable = (0, import_react8.useRef)([]);
+  (0, import_react8.useEffect)(() => {
     const client = ctx;
     if (!client || sessionId === null) {
-      const previous2 = live.current;
+      const previous = live.current;
       live.current = null;
-      if (previous2 !== null) stepping.current.push(previous2);
+      if (previous !== null) stepping.current.push(previous);
       setReference(null);
       return;
     }
-    let next;
-    try {
-      next = client.sessions.retain(sessionId, { source: REFERENCE_SOURCE });
-    } catch (error) {
+    let cancelled = false;
+    const acquire = async () => {
+      const sessions = client.sessions;
+      if (sessions.list.getSnapshot().byId[sessionId] === void 0) {
+        await sessions.refresh();
+        if (cancelled) return;
+      }
+      const next = sessions.retain(sessionId, { source: REFERENCE_SOURCE });
+      const previous = live.current;
+      live.current = next;
+      setReference(next);
+      if (previous !== null) stepping.current.push(previous);
+    };
+    void acquire().catch((error) => {
+      if (cancelled) return;
       onError(`会话 ${sessionId} 无法打开：${error instanceof Error ? error.message : String(error)}`);
       setReference(null);
-      return;
-    }
-    const previous = live.current;
-    live.current = next;
-    setReference(next);
-    if (previous !== null) stepping.current.push(previous);
-    if (client.sessions.list.getSnapshot().byId[sessionId] === void 0) {
-      void client.sessions.refresh().catch(() => {
-      });
-    }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [sessionId, ctx, onError]);
-  (0, import_react7.useEffect)(() => {
+  (0, import_react8.useEffect)(() => {
     const ready = drainable.current.splice(0);
     drainable.current = stepping.current;
     stepping.current = [];
@@ -1458,7 +1510,7 @@ function useSessionReference(ctx, sessionId, onError) {
       for (const ref of ready) releaseQuietly(ref);
     }, 0);
   });
-  (0, import_react7.useEffect)(
+  (0, import_react8.useEffect)(
     () => () => {
       const final = live.current;
       live.current = null;
@@ -1467,7 +1519,7 @@ function useSessionReference(ctx, sessionId, onError) {
     },
     []
   );
-  return reference;
+  return reference?.sessionId === sessionId ? reference : null;
 }
 function releaseQuietly(reference) {
   try {
@@ -1507,26 +1559,26 @@ var SHELL_STYLES = `
 @media (max-width: 1180px) { .hw-left { width: 300px; } }
 `;
 function WorkspacePanel(props) {
-  const [mode, setMode] = (0, import_react8.useState)("visual");
+  const [mode, setMode] = (0, import_react9.useState)("visual");
   return /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(SessionPanel, { ...props, mode, setMode }, mode);
 }
 function SessionPanel(props) {
   const { mode } = props;
-  const [handshake, setHandshake] = (0, import_react8.useState)(null);
-  const [sessionId, setSessionId] = (0, import_react8.useState)(null);
-  const connection = (0, import_react8.useRef)(null);
-  const [taskNav, setTasks] = (0, import_react8.useState)(null);
-  const [sessionNote, setSessionNote] = (0, import_react8.useState)(null);
-  const [navigation, setNavigate] = (0, import_react8.useState)(null);
+  const [handshake, setHandshake] = (0, import_react9.useState)(null);
+  const [sessionId, setSessionId] = (0, import_react9.useState)(null);
+  const connection = (0, import_react9.useRef)(null);
+  const [taskNav, setTasks] = (0, import_react9.useState)(null);
+  const [sessionNote, setSessionNote] = (0, import_react9.useState)(null);
+  const [navigation, setNavigate] = (0, import_react9.useState)(null);
   const selection = useSelectionMirror();
-  const [log, setLog] = (0, import_react8.useState)([]);
+  const [log, setLog] = (0, import_react9.useState)([]);
   const navigate = navigation?.sessionId === sessionId ? navigation : null;
-  const addLog = (0, import_react8.useCallback)((line) => {
+  const addLog = (0, import_react9.useCallback)((line) => {
     setLog((previous) => [line, ...previous].slice(0, 6));
   }, []);
-  const noteSession = (0, import_react8.useCallback)((message) => setSessionNote(message), []);
+  const noteSession = (0, import_react9.useCallback)((message) => setSessionNote(message), []);
   const reference = useSessionReference(clientCtx, sessionId, noteSession);
-  (0, import_react8.useEffect)(() => {
+  (0, import_react9.useEffect)(() => {
     let cancelled = false;
     void (async () => {
       try {
@@ -1557,9 +1609,10 @@ function SessionPanel(props) {
       cancelled = true;
     };
   }, [addLog, mode]);
-  (0, import_react8.useEffect)(() => {
+  (0, import_react9.useEffect)(() => {
     if (sessionId === null) return;
     let active = true;
+    setSessionNote(null);
     setTasks(null);
     setNavigate(null);
     const workspace = workspaceConnection(sessionId, {
@@ -1644,7 +1697,7 @@ function SessionPanel(props) {
       ] }) : /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(ViewBoundary, { event: navigate, children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(MountedView, { event: navigate, context: viewContext }) }, navigate.commandId),
       /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("p", { className: "hw-hint", children: [
         mode === "visual" && "点击「加入对话」，下一条消息会带上选中的内容。",
-        sessionId && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("a", { href: `/hello-ui?sessionId=${encodeURIComponent(sessionId)}`, target: "_blank", rel: "noreferrer", children: "在独立页面查看当前会话" })
+        sessionId && supportsStandalone(navigate) && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("a", { href: `/hello-ui?sessionId=${encodeURIComponent(sessionId)}`, target: "_blank", rel: "noreferrer", children: "在独立页面查看当前会话" })
       ] }),
       /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("ul", { className: "hw-log", children: log.map((line, index) => /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("li", { children: line }, `${index}`)) }),
       sessionNote === null ? null : /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("p", { className: "hw-error", children: sessionNote })
@@ -1674,7 +1727,7 @@ async function createSession(mode) {
   }
   throw lastError ?? new Error("session create failed");
 }
-var ViewBoundary = class extends import_react8.Component {
+var ViewBoundary = class extends import_react9.Component {
   state = { failed: false };
   static getDerivedStateFromError() {
     return { failed: true };
@@ -1687,8 +1740,11 @@ var ViewBoundary = class extends import_react8.Component {
   }
 };
 function MountedView({ event, context }) {
-  const matched = viewOf(event);
-  (0, import_react8.useEffect)(() => {
+  const matched = useView(event);
+  const acknowledged = (0, import_react9.useRef)(void 0);
+  (0, import_react9.useEffect)(() => {
+    if (!event.commandId || acknowledged.current === event.commandId) return;
+    acknowledged.current = event.commandId;
     void acknowledge(event, matched ? "applied" : "unavailable");
   }, [event, matched]);
   return matched ? matched.render(event, context) : /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(UnknownView, { event });
@@ -1708,6 +1764,7 @@ async function acknowledge(event, status) {
 }
 function apply(ctx) {
   clientCtx = ctx;
+  ctx.provide("agenticUI", { registerRenderers });
   ctx.effect(() => {
     if (document.querySelector(`style[data-plugin-css="${CSS_TAG}"]`)) return () => {
     };

@@ -1,7 +1,7 @@
 /** HTTP 与 SSE 适配器。调用与宿主相同的会话端口，不解释表单或业务状态。 */
 import type { WorkspacePort } from '../runtime.ts'
 import type { UIHostPort, SessionRef } from '../ports.ts'
-import type { Fields, Surface } from '../plugin.ts'
+import type { Fields, Surface } from '../application.ts'
 import { publicSurfaceOf } from './catalog.ts'
 import { AgenticError, CODES, PROTOCOL_VERSION, routesOf } from '../protocol.ts'
 import { methodNotAllowed, readJsonBody, requireText, sendError, sendJson } from '../http.ts'
