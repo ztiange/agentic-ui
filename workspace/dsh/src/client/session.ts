@@ -48,7 +48,7 @@ export function useSessionReference(
     let cancelled = false
     const acquire = async () => {
       const sessions = client.sessions
-      if (sessions.list.getSnapshot().byId[sessionId] === undefined) {
+      if (!Object.hasOwn(sessions.list.getSnapshot().byId, sessionId)) {
         await sessions.refresh()
         if (cancelled) return
       }

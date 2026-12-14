@@ -82,3 +82,50 @@ export function defineRenderer<T extends Record<string, unknown>>(options: {
     },
   }
 }
+
+/** 回答视图使用宿主提供的会话工具通道。 */
+export interface AnswerToolResult {
+  status: string
+  data?: unknown
+  message?: string
+}
+export interface AnswerContext {
+  sessionId: string
+  tools: readonly string[]
+  callTool(name: string, args: Record<string, unknown>): Promise<AnswerToolResult>
+  /** 首屏只读取同一轮 Tool 调用保存的展示快照，不再次执行 Resolver。 */
+  openUI?: (input: {
+    tool: string
+    args: Record<string, unknown>
+    toolArgs: Record<string, unknown>
+    callId: string
+  }) =>
+    Promise<{ snapshotId: string, surface: string, data: unknown }>
+  /** 用户改变已声明筛选后，由 Runtime 重查同一个 Tool。 */
+  queryUI?: (input: { callId: string, args: Record<string, unknown> }) =>
+    Promise<{ snapshotId: string, surface: string, data: unknown }>
+  /** 行入口只提交服务端保留的行标识，不能指定目标工具或业务参数。 */
+  openRow?: (input: { callId: string, link: string, rowId: unknown }) => Promise<AnswerToolResult>
+  /** 回答扩展打开了工作区界面，宿主可借此刷新左栏。 */
+  opened(): void
+}
+export interface AnswerInvocation {
+  /** 同轮 Tool 调用的稳定身份，用于关联首屏快照和历史回放。 */
+  callId: string
+  /** 去掉 card 后的实际业务入参。 */
+  args: Record<string, unknown>
+}
+export interface AnswerRenderer {
+  tool: string
+  demo?: { title: string, question: string, program: string, args?: Record<string, unknown> }
+  /** 工具入参里的程序合法时返回程序，否则 null（沿用原生回答）。 */
+  programOf(argsRaw: string): string | null
+  /** 把程序挂进容器，返回卸载函数。 */
+  mount(container: HTMLElement, program: string, context: AnswerContext, invocation: AnswerInvocation): () => void
+}
+export function defineAnswerRenderer(spec: AnswerRenderer): AnswerRenderer {
+  if (!spec.tool?.trim() || typeof spec.programOf !== 'function' || typeof spec.mount !== 'function') {
+    throw new TypeError('回答视图需要工具名、程序校验和挂载函数')
+  }
+  return spec
+}

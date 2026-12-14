@@ -110,6 +110,37 @@ export function createTransport(options: {
         return { body: { ok: true, sessionId, current, selection: selectionOf(sessionId) } }
       })
     }
+    if (head === 'openui' && ['open','query','row'].includes(tail ?? '')) {
+      if (method !== 'POST') return methodNotAllowed(res, 'POST')
+      return guarded(req, res, async ({ identity }) => {
+        const body = await readJsonBody(req)
+        const sessionId = authorizedSession(req, body.sessionId, identity.accountId)
+        const port = workspaceFor({ sessionId }, req)
+        const callId = requireText(body.callId, 'callId')
+        if (tail === 'open') {
+          const tool = requireText(body.tool, 'tool')
+          return { body: { ok: true, ...await port.openUI(
+            tool,
+            body.args ?? {},
+            callId,
+            body.toolArgs ?? {},
+          ) } }
+        }
+        if (tail === 'query') {
+          return { body: { ok: true, ...await port.queryUI(callId, body.args ?? {}) } }
+        }
+        const link = requireText(body.link, 'link')
+        const result = await port.openRow(callId, link, body.rowId)
+        return {
+          body: {
+            ok: true,
+            result: result.state === 'rejected'
+              ? { status: 'error', code: result.code, message: result.reason, data: null }
+              : { status: 'ok', state: result.state, data: result.data },
+          },
+        }
+      })
+    }
     if ((leaf && ['edit','submit','confirm','selection','back','discard'].includes(head)) ||
         (head === 'proposals' && tail === 'settle')) {
       if (method !== 'POST') return methodNotAllowed(res, 'POST')

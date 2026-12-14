@@ -1,4 +1,4 @@
-# 本机依赖（运行期零依赖；devDependencies 只用于类型检查与打包）
+# 本机依赖
 node_modules/
 .qoder/
 /workspace/build/

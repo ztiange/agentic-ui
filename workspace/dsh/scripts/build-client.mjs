@@ -10,15 +10,17 @@ const code = await browserBundle({
   absWorkingDir: root,
   entryPoints: ['src/client/index.tsx'],
   tsconfig: 'tsconfig.client.json',
-  external: ['react', 'react/jsx-runtime'],
+  external: ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client'],
   format: 'cjs',
+  minify: true,
 })
+const normalized = code.replace(/[ \t]+$/gm, '')
 const wrapped = `// 由 scripts/build-client.mjs 生成，勿手改。
 window.__ModuleLoader__.load({
   id: "dsh-agenticui-workspace",
   factory: (require) => {
     const module = { exports: {} }
-${code}
+${normalized}
     return module.exports
   }
 })

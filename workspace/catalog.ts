@@ -2,9 +2,13 @@ import { readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { defineApplication, type Application, type Capability } from '../src/application.ts'
+import type { createMockTickets } from './mock-tickets.ts'
 import type { DemoDomainOptions } from './compose.ts'
 
-type Dependencies = Pick<DemoDomainOptions, 'loadQuotes' | 'now'> & { root: string, tickets?: import('../capabilities/tickets/capability.ts').TicketService }
+type Dependencies = Pick<DemoDomainOptions, 'loadQuotes' | 'now'> & {
+  root: string
+  tickets?: ReturnType<typeof createMockTickets>['tickets']
+}
 
 /** 只加载显式启用的内置能力或已安装的应用包。清单顺序也是工具和视图的顺序。 */
 export async function loadApplications(workspace: URL) {

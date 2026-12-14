@@ -4,6 +4,7 @@ import { CODES, createRuntime } from '../src/index.ts'
 import { createTestHostPort } from '../src/testing/host.ts'
 import createWeatherCapability from '../capabilities/weather/capability.ts'
 import { fixtureForecast } from '../capabilities/weather/fixture.ts'
+import { weatherOpenUIPrompt } from '../capabilities/weather/openui.ts'
 import { openMeteo } from '../capabilities/weather/service.ts'
 import { readSseEvent, withTimeout } from './support/hello.ts'
 import type { Request } from '../capabilities/weather/schema.ts'
@@ -59,11 +60,15 @@ test('天气图与纯文字按会话授权，各取数一次，只有图形路�
 test('图文请求提示模型直接使用视图摘要，文字会话没有视图指引', async t => {
   const { ui, port, a, b, dispose } = await start()
   t.after(dispose)
-  const hint = /只调用此工具一次，直接用摘要回答/
+  const hint = /只调用一次，直接用摘要 summary 回答/
   assert.match(ui.toolSpecs(a).find(tool => tool.name === view)!.description, hint)
   assert.match(port.renderPrompt(a), hint)
   assert.doesNotMatch(port.renderPrompt(b), hint)
   assert.doesNotMatch(ui.toolSpecs(b)[0].description, hint)
+  const openui = ui.toolSpecs(a).find(tool => tool.name === 'weather_openui_query')!
+  assert.match(ui.toolSpecs(a).find(tool => tool.name === view)!.description, /默认的天气预报界面工具/)
+  assert.match(openui.description, /仅在用户明确要求/)
+  assert.match(weatherOpenUIPrompt('chat'), /不作为选择本工具的依据/)
 })
 
 test('天气服务空数据、超时、错误字段和缺失日期均不导航', async t => {

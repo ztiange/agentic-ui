@@ -111,11 +111,11 @@ test('浏览器构建禁止直接引入会话串行调度器', async () => {
   }), /禁止引入服务端模块.*runtime.*serial/)
 })
 
-test('五个内置能力均可独立启用，服务端工具与浏览器注册表只包含所选能力', async t => {
+test('内置工作区视图均可独立启用，服务端工具与浏览器注册表只包含所选能力', async t => {
   for (const [id, view, names] of [
     ['hello-world', 'hello', ['greet_ui_hello_world', 'greet_ui_hello_person']],
-    ['weather', 'weather.forecast', ['weather_query', 'greet_ui_weather_forecast']],
-    ['quotes', 'quotes', ['greet_ui_market_quotes']],
+    ['weather', 'weather.forecast', ['weather_query', 'greet_ui_weather_forecast', 'weather_openui_query']],
+    ['quotes', 'quotes', ['greet_ui_market_quotes', 'quotes_openui_query']],
     ['tickets', 'ticket', ['ticket_open']],
     ['files', 'files', ['greet_ui_files_browse']],
   ] as const) {
@@ -146,4 +146,66 @@ test('静态宿主只发布页面资源，不直接发布服务端能力和 DSH 
   assert.equal(await status('workspace/render/views.mjs'), 200)
   assert.equal(await status('capabilities/files/service.ts'), 404)
   assert.equal(await status('workspace/dsh/index.js'), 404)
+})
+
+test('OpenUI 按清单加载，两项能力共用一份依赖，停用后保留原生表单', async t => {
+  const { workspace, manifest, dir, client } = await fixture(t)
+  const sdk = fileURLToPath(new URL('../src/', import.meta.url))
+  for (const id of ['tickets', 'ticket-query']) {
+    await symlink(new URL('../capabilities/' + id, import.meta.url), new URL('../capabilities/' + id, workspace), 'dir')
+  }
+  // 模拟后续新增的第二个能力，装配仅需目录和清单。
+  await writeFile(new URL('capability.ts', dir), `
+    import { object } from '${sdk}schema.ts'
+    export default { id: 'sample', tools: [{
+      id: 'sample_query', description: '查询样例', answer: { prompt: () => 'Sample' },
+      resolver: { input: object({}), output: object({}), resolve: () => ({ data: {} }) },
+      toAgent: () => ({}),
+    }] }
+  `)
+  await writeFile(new URL('capability.ts', dir), `
+    import { defineCapability, defineTool, object } from '${sdk}index.ts'
+    export default defineCapability({
+      id: 'sample',
+      tools: [defineTool({
+        id: 'sample_query', description: '查询样例',
+        answer: { prompt: () => 'root = MetricIndicatorInline("1", "条")' },
+        resolver: { input: object({}), output: object({}), resolve: () => ({ data: {} }) },
+        toAgent: () => ({}),
+        surface: {
+          kind: 'view', id: 'sample.openui', title: '样例查询',
+          renderer: { type: 'openui' }, placement: 'conversation',
+          dataSchema: object({}),
+        },
+      })],
+    })
+  `)
+  async function enable(...capabilities: string[]) {
+    await writeFile(manifest, JSON.stringify([{ id: 'support', name: 'Support', capabilities }]))
+    const { groups, answers } = await generateRegistry(workspace)
+    const loaded: string[] = []
+    const code = await browserBundle({
+      entryPoints: [fileURLToPath(new URL('build/registry.ts', workspace))], format: 'esm',
+      plugins: [{ name: 'dependencies', setup(build) {
+        build.onLoad({ filter: /node_modules\/(?:@openuidev\/lang-core|zod)\// }, args => {
+          loaded.push(args.path)
+          return undefined
+        })
+      } }],
+    })
+    assert.doesNotMatch(code, /DEEPSEEK_API_KEY|credentials\.yaml|createMockTickets/)
+    return { groups, tools: answers.map(answer => answer.tool), modules: loaded.sort() }
+  }
+  const onlyQuery = await enable('ticket-query')
+  assert.deepEqual(onlyQuery.tools, ['tickets_query'])
+  assert.deepEqual(onlyQuery.groups, {})
+  assert.ok(onlyQuery.modules.some(path => path.includes('lang-core')))
+  assert.ok(onlyQuery.modules.some(path => path.includes('/zod/')))
+  const both = await enable('ticket-query', 'sample')
+  assert.deepEqual(both.tools, ['tickets_query', 'sample_query'])
+  assert.deepEqual(both.modules, onlyQuery.modules)
+  const form = await enable('tickets')
+  assert.deepEqual(form.tools, [])
+  assert.deepEqual(form.modules, [])
+  assert.deepEqual(form.groups.tickets.map(view => view.id), ['ticket'])
 })

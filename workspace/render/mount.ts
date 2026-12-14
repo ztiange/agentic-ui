@@ -4,6 +4,8 @@ import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { renderers } from '../build/registry.ts'
 
+export { answers } from '../build/registry.ts'
+
 export const DEMO_UTTERANCES = [...renderers.flatMap(renderer => renderer.examples)]
 
 export const VIEWS = [

@@ -35,7 +35,8 @@ test('列表与对话使用相同会话，连续办理只在业务端确认办�
   const { ref } = await a.free()
   const route = '/agentic-tasks'
   const list = await get(route, ref.sessionId)
-  assert.deepEqual(list.body.tasks.map((task: any) => task.id), [first, second])
+  assert.deepEqual(list.body.tasks.map((task: any) => task.id),
+    [first, second, 'triage-T-1018', 'triage-T-0995', 'triage-T-0984', 'triage-T-0962'])
   const { sessionId: id } = (await post(route, ref.sessionId, { taskId: first })).body
   assert.ok(id)
   await a.navigation!.start(ref.sessionId)

@@ -7,7 +7,7 @@ export type SessionProfile = {
 }
 export type Scope = { type: string, id: string }
 export type SessionRef = { sessionId: string, scope?: Scope }
-export type ToolCall = { toolId: string, args: Record<string, unknown> }
+export type ToolCall = { toolId: string, args: Record<string, unknown>, callId?: string }
 export type ScopedSessionSpec = {
   scope: Scope
   profile: SessionProfile
@@ -25,6 +25,8 @@ export interface KV {
 
 /** null 表示未接入。工具授权按 Tool.id 声明。 */
 export interface SessionPolicy {
+  /** 只有能挂载回答视图的会话才注入卡片生成规则。 */
+  interactiveAnswers?: boolean
   tools: 'all' | readonly string[]
   actions?: readonly string[]
 }

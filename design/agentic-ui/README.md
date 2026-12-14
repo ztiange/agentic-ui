@@ -9,6 +9,8 @@
 3. [能力示例](capability-examples.md) 对照天气与工单，展示直接访问和待办访问如何复用同一 Form。
 4. [可运行示例](examples/capability-walkthrough.ts) 离线演示模型读取、人工采用与表单提交。
 5. [Proposal 与 Form 两阶段填写](proposal.md) 说明现有建议协议和前端需要对齐的交互。
+6. [通用 OpenUI 渲染设计](openui-rendering.md) 说明 Tool 声明如何决定会话内卡片、重查与受控行入口。
+7. [通用 OpenUI 渲染实施计划](openui-rendering-plan.md) 记录版本、测试和双宿主验收结果。
 
 | 关注点 | 定义 | 验证 |
 |---|---|---|

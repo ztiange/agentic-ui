@@ -18,7 +18,7 @@
  * 编译期擦除，运行时不需要它们出现在模块表里。
  */
 import { Component, useCallback, useEffect, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
@@ -29,12 +29,15 @@ import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type {} from '@deepseek-ai/dsh-client-ui-slots'
 import { PROTOCOL_VERSION as VERSION } from '../../../../src/protocol.ts'
 import { workspaceConnection, type Navigation } from '../../../render/workspace.ts'
+import { registerAnswerViews } from './answer-card'
 import { messageOf, short } from './format'
+import { answers } from '../../../build/registry.ts'
 import { UnknownView, VIEW_STYLES, registerRenderers, supportsStandalone, useView } from './views'
 import type { SelectionContext } from './views'
 import { SelectionDock } from './selection-dock'
 import { applySelectionEvent, resetSelectionMirror, restoreSelection, saveSelection, useSelectionMirror } from './selection-store'
 import { useSessionReference, type SessionRef } from './session'
+import { resolveWorkspaceLayout, type WorkspaceLayout, type WorkspaceSessionMode } from './layout'
 
 export const name = 'agenticui-workspace'
 export const inject = ['slots', 'layout', 'sessions']
@@ -77,8 +80,8 @@ let clientCtx: ClientContext | null = null
 
 /** 壳的布局样式。页面自己的样式在 `views.tsx` 的 VIEW_STYLES 里，两边各管各的。 */
 const SHELL_STYLES = `
-.hw-frame { display: flex; height: 100%; min-height: 0; background: #f7f8f9; color: #1b232c; font: 13px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; }
-.hw-left { width: 360px; flex: 0 0 auto; display: flex; flex-direction: column; gap: 12px; padding: 16px; overflow: auto; border-right: 1px solid #e3e7ec; background: #fbfcfd; }
+.hw-frame { --hw-left-width: 360px; display: flex; height: 100%; min-height: 0; background: #f7f8f9; color: #1b232c; font: 13px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; }
+.hw-left { width: var(--hw-left-width); flex: 0 0 auto; display: flex; flex-direction: column; gap: 12px; padding: 16px; overflow: auto; border-right: 1px solid #e3e7ec; background: #fbfcfd; }
 .hw-brand { display: flex; flex-direction: column; gap: 2px; }
 .hw-tabs {display:flex;gap:4px;background:#e9eef6;padding:4px;border-radius:10px}
 .hw-tabs button {flex:1;cursor:pointer;border:0;border-radius:7px;background:transparent;color:#536580;font:inherit;padding:6px}
@@ -96,6 +99,7 @@ const SHELL_STYLES = `
 .hw-wait { margin: auto; font-size: 12px; color: #6b7684; }
 .hw-dock { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 16px 8px; padding: 8px 10px; border: 1px solid #bfe3d2; border-radius: 10px; background: #f6fbf8; font-size: 11px; }
 .hw-dock-note { margin-left: auto; color: #6b7684; }
+.hw-answer-extension { padding: 4px 0; }
 @media (max-width: 1180px) { .hw-left { width: 300px; } }
 `
 
@@ -104,17 +108,20 @@ const SHELL_STYLES = `
  * @param props 框架注入的会话座位与工厂渲染能力
  */
 function WorkspacePanel(props: WorkspaceProps): ReactNode {
-  const [mode, setMode] = useState<'visual' | 'text'>('visual')
+  const [layout] = useState(() => resolveWorkspaceLayout(window.location.search))
+  const [mode, setMode] = useState<WorkspaceSessionMode>(layout.defaultMode)
   // 同步卸载旧面板，包括原生会话 Provider、订阅和插件组件的局部状态。
-  return <SessionPanel key={mode} {...props} mode={mode} setMode={setMode} />
+  return <SessionPanel key={mode} {...props} layout={layout} mode={mode} setMode={setMode} />
 }
 
 function SessionPanel(props: WorkspaceProps & {
-  mode: 'visual' | 'text'
-  setMode: (mode: 'visual' | 'text') => void
+  layout: WorkspaceLayout
+  mode: WorkspaceSessionMode
+  setMode: (mode: WorkspaceSessionMode) => void
 }): ReactNode {
-  const { mode } = props
+  const { layout, mode } = props
   const [handshake, setHandshake] = useState<Handshake | null>(null)
+  const [mainSession, setMainSession] = useState<WorkspaceSession | null>(null)
   const [sessionId, setSessionId] = useState<string | null>(null)
   const connection = useRef<ReturnType<typeof workspaceConnection> | null>(null)
   const [taskNav, setTasks] = useState<Navigation | null>(null)
@@ -130,8 +137,9 @@ function SessionPanel(props: WorkspaceProps & {
   const navigate = navigation?.sessionId === sessionId ? navigation : null
 
   const addLog = useCallback((line: string) => {
+    if (!layout.showDiagnostics) return
     setLog((previous) => [line, ...previous].slice(0, 6))
-  }, [])
+  }, [layout.showDiagnostics])
   const noteSession = useCallback((message: string) => setSessionNote(message), [])
   const reference = useSessionReference(clientCtx, sessionId, noteSession)
 
@@ -158,8 +166,9 @@ function SessionPanel(props: WorkspaceProps & {
         addLog(`握手成功：协议 v${next.version} · ${next.namespace} · ${next.surfaces} 个面`)
         const created = await createSession(mode)
         if (cancelled) return
-        setSessionId(created)
-        addLog(`演示会话 ${short(created)}`)
+        setMainSession(created)
+        setSessionId(created.sessionId)
+        addLog(`演示会话 ${short(created.sessionId)}`)
       } catch (error) {
         if (!cancelled) setSessionNote(`工作台连接失败：${messageOf(error)}`)
       }
@@ -184,7 +193,7 @@ function SessionPanel(props: WorkspaceProps & {
     source.onopen = () => {
       if (!active) return
       addLog('事件流已连（SSE）')
-      workspace.connect(mode === 'visual')
+      workspace.connect(mainSession?.hasTasks === true)
       void restoreSelection(sessionId).catch(error => {
         if (active) addLog(messageOf(error))
       })
@@ -220,7 +229,12 @@ function SessionPanel(props: WorkspaceProps & {
       source.close()
       resetSelectionMirror()
     }
-  }, [addLog, sessionId, mode])
+  }, [addLog, sessionId, mainSession])
+
+  useEffect(() => {
+    if (!clientCtx || mode !== 'visual' || !mainSession || mainSession.sessionId !== sessionId || !connection.current) return
+    return registerAnswerViews(clientCtx, mainSession, connection.current.refresh, answers)
+  }, [mainSession, sessionId, mode])
 
   const Provider = props.SessionProvider
   const renderFactory = props.renderFactorySlot
@@ -240,26 +254,34 @@ function SessionPanel(props: WorkspaceProps & {
         }
 
   return (
-    <div className="hw-frame">
+    <div
+      className="hw-frame"
+      data-layout={layout.name}
+      style={{ '--hw-left-width': `${layout.leftWidth}px` } as CSSProperties}
+    >
       <section className="hw-left">
         <header className="hw-brand">
           <strong>Agentic Workspace</strong>
-          <span>
-            {handshake === null
-              ? '握手…'
-              : handshake.ok
-                ? `协议 v${handshake.version} · ${handshake.namespace} · 已安装 ${handshake.surfaces} 个面`
-                : '握手失败'}
-          </span>
+          {layout.showProtocolSummary && (
+            <span>
+              {handshake === null
+                ? '握手…'
+                : handshake.ok
+                  ? `协议 v${handshake.version} · ${handshake.namespace} · 已安装 ${handshake.surfaces} 个面`
+                  : '握手失败'}
+            </span>
+          )}
         </header>
 
-        <nav className="hw-tabs" aria-label="工作台会话">
-          <button type="button" aria-pressed={mode === 'visual'} onClick={() => mode === 'visual'
-            ? void createSession('visual').then(setSessionId).catch(error => addLog(messageOf(error)))
-            : props.setMode('visual')}>A · 交互视图</button>
-          <button type="button" aria-pressed={mode === 'text'} onClick={() => props.setMode('text')}>B · 仅文字</button>
-        </nav>
-        {mode === 'visual' && taskNav && <div style={{ display: 'grid', gap: 5 }}>
+        {layout.showModeSwitch && (
+          <nav className="hw-tabs" aria-label="工作台会话">
+            <button type="button" aria-pressed={mode === 'visual'} onClick={() => mode === 'visual'
+              ? mainSession && setSessionId(mainSession.sessionId)
+              : props.setMode('visual')}>A · 交互视图</button>
+            <button type="button" aria-pressed={mode === 'text'} onClick={() => props.setMode('text')}>B · 仅文字</button>
+          </nav>
+        )}
+        {layout.showTasks && mode === 'visual' && taskNav && <div style={{ display: 'grid', gap: 5 }}>
           <strong>待办 · {taskNav.tasks.length}</strong>
           {taskNav.tasks.map(task => <button key={task.id} onClick={() =>
             connection.current?.choose({ taskId: task.id })}>{task.title}</button>)}
@@ -280,16 +302,22 @@ function SessionPanel(props: WorkspaceProps & {
           </ViewBoundary>
         )}
 
-        <p className="hw-hint">
-          {mode === 'visual' && '点击「加入对话」，下一条消息会带上选中的内容。'}
-          {sessionId && supportsStandalone(navigate) && <a href={`/hello-ui?sessionId=${encodeURIComponent(sessionId)}`} target="_blank" rel="noreferrer">在独立页面查看当前会话</a>}
-        </p>
+        {(layout.showSelectionHint || (layout.showStandaloneLink && sessionId && supportsStandalone(navigate))) && (
+          <p className="hw-hint">
+            {layout.showSelectionHint && mode === 'visual' && '点击「加入对话」，下一条消息会带上选中的内容。'}
+            {layout.showStandaloneLink && sessionId && supportsStandalone(navigate) && (
+              <a href={`/hello-ui?sessionId=${encodeURIComponent(sessionId)}`} target="_blank" rel="noreferrer">在独立页面查看当前会话</a>
+            )}
+          </p>
+        )}
 
-        <ul className="hw-log">
-          {log.map((line, index) => (
-            <li key={`${index}`}>{line}</li>
-          ))}
-        </ul>
+        {layout.showDiagnostics && (
+          <ul className="hw-log">
+            {log.map((line, index) => (
+              <li key={`${index}`}>{line}</li>
+            ))}
+          </ul>
+        )}
 
         {sessionNote === null ? null : <p className="hw-error">{sessionNote}</p>}
       </section>
@@ -315,7 +343,9 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-async function createSession(mode: 'visual' | 'text'): Promise<string> {
+interface WorkspaceSession { sessionId: string, tools: string[], hasTasks: boolean }
+
+async function createSession(mode: 'visual' | 'text'): Promise<WorkspaceSession> {
   let lastError: unknown = null
   for (const delay of CREATE_DELAYS) {
     if (delay > 0) await sleep(delay)
@@ -323,7 +353,7 @@ async function createSession(mode: 'visual' | 'text'): Promise<string> {
       const response = await fetch('/agentic-workspace/session?mode=' + mode, { method: 'POST', credentials: 'same-origin' })
       const body = await response.json()
       if (!response.ok || !body.ok || !body.sessionId) throw new Error(body.message ?? '会话创建失败')
-      return body.sessionId
+      return { sessionId: body.sessionId, tools: body.tools ?? [], hasTasks: body.hasTasks === true }
     } catch (error) {
       lastError = error
     }

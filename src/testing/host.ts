@@ -56,6 +56,7 @@ export function createTestHostPort(options: TestHostPortOptions = {}) {
   let restricted: string[]|null = null
   const fenceCalls: string[] = []
   let sessionCounter = 0
+  let callCounter = 0
 
   const server = http.createServer((req, res) => {
     void dispatch(req, res)
@@ -157,10 +158,20 @@ export function createTestHostPort(options: TestHostPortOptions = {}) {
     /**
      * 像模型那样调一次已注册的工具。
      */
-    callTool: async (name: string, args: Record<string, unknown> = {}, sessionId: string|null = null): Promise<any> => {
+    callTool: async (
+      name: string,
+      args: Record<string, unknown> = {},
+      sessionId: string|null = null,
+      callId?: string,
+    ): Promise<any> => {
       const spec = tools.get(name)
       if (spec === undefined) throw new Error(`宿主没有注册工具：${name}`)
-      return spec.execute(args, { sessionId })
+      callCounter += 1
+      const stableCallId = callId?.trim() || `call-${callCounter}`
+      const result = await spec.execute(args, { sessionId, callId: stableCallId })
+      return result && typeof result === 'object' && !Array.isArray(result)
+        ? { ...result, callId: stableCallId }
+        : result
     },
     /**
      * 按 order 拼出这条会话实际注入的提示段。

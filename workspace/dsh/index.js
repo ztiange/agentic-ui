@@ -19,6 +19,7 @@ import { collectApplications } from '../../src/runtime/catalog.ts'
 import { createRuntime } from '../../src/index.ts'
 import { createDemoDomain } from '../compose.ts'
 import { serveExamples } from '../static.ts'
+import { readJsonBody } from '../../src/http.ts'
 
 export const name = 'agenticui-workspace'
 /** 缺一个都不激活：没有 Web 组合就没有 HTTP 面，也就没有这个插件。 */
@@ -133,7 +134,7 @@ export function apply(ctx) {
           sessions.set(mode, pending)
         }
         const sessionId = await sessions.get(mode)
-        sendJson(res, 200, { ok: true, sessionId })
+        sendJson(res, 200, { ok: true, sessionId, tools: state.allowed(sessionId), hasTasks: mode === 'visual' && !!navigation })
       } catch (error) {
         logger?.warn?.(`agenticui: ${String(error?.message ?? error)}`)
         sendJson(res, 503, { ok: false, message: '演示会话创建失败，请稍后重试' })
@@ -155,6 +156,32 @@ export function apply(ctx) {
       sendJson(res, 200, { ok: true, sessionId: id, selection: host.selectionOf(id) })
     },
   }), 'agenticui: pending selection')
+
+  // 会话内回答扩展的数据通道：与开发页 /dev/tool 同形，
+  // 但走 DSH 的 Host/Origin + 浏览器认证栅栏，且只放行会话授权内的工具。
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'prefix',
+    path: '/agentic-workspace/query',
+    async handler(req, res) {
+      if (rejectUntrusted(ctx, req, res)) return
+      if (new URL(req.url, 'http://localhost').pathname !== '/agentic-workspace/query') return sendJson(res, 404, { ok: false })
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, message: '只接受 POST 请求' })
+      if (stopped) return unavailable(res)
+      try {
+        start()
+        const body = await readJsonBody(req)
+        const sessionId = typeof body.sessionId === 'string' ? body.sessionId : ''
+        const name = typeof body.name === 'string' ? body.name : ''
+        if (!state.policies.get(sessionId)?.interactiveAnswers) return sendJson(res, 403, { ok: false, message: '未授权的会话' })
+        const spec = host.toolSpecs(sessionId).find(item => item.name === name)
+        if (!spec) return sendJson(res, 403, { ok: false, message: '当前会话没有这个工具' })
+        const result = await host.executeTool(name, body.args ?? {}, { agent: { session: { id: sessionId } } })
+        sendJson(res, 200, { ok: true, result })
+      } catch (error) {
+        sendJson(res, 400, { ok: false, message: String(error?.message ?? error) })
+      }
+    },
+  }), 'agenticui: card query')
 
   // 静态壳和组件包与 DSH 共用登录栅栏。
   ctx.effect(
@@ -237,7 +264,7 @@ async function createDemoSession(ctx, logger, state, mode, queries, title) {
   // create 内可能同步触发 agent/created，必须预先登记由服务端分配的 ID。
   const sessionId = `session-${randomUUID()}`
   const tools = mode === 'visual' ? 'all' : queries
-  state.policies.set(sessionId, { tools })
+  state.policies.set(sessionId, { tools, interactiveAnswers: mode === 'visual' })
   try {
     const created = await controller.create({ sessionId, cwd: process.env.AGENTICUI_WORKSPACE ?? '/tmp/agenticui-workspace' })
     if (created?.sessionId !== sessionId) throw new Error('DSH 未确认指定会话')

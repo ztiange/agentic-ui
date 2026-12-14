@@ -1,6 +1,9 @@
 import { isDeepStrictEqual } from 'node:util'
 import { randomUUID } from 'node:crypto'
-import type { Fields, Tool, Form, Binding } from '../application.ts'
+import {
+  isOpenUIConversation, rendererOf,
+  type Fields, type Tool, type Form, type Binding, type Surface,
+} from '../application.ts'
 import type { SessionPolicy } from '../ports.ts'
 import { AgenticError, CODES, EVENTS } from '../protocol.ts'
 import { available, checkDraft, checkStamp, executeForm, stale, writable,
@@ -12,10 +15,24 @@ type Access = (tool: Tool) => Promise<SessionPolicy>
 type Emit = (event: Fields) => void
 export type SavedDraft = Snapshot & { toolId: string, args: Fields, entryRef?: string, targetRef?: string, revision?: string, draft: Fields }
 export type ToolResult =
-  | { state: 'answered', data: Fields }
+  | {
+      state: 'answered'
+      data: Fields
+      presentation?: { type: 'openui', snapshotId: string, surface: string }
+    }
   | { state: 'dispatched', data: Fields, commandId: string, surface: string }
   | { state: 'proposed', data: Fields, proposalId: string, surface: string }
   | { state: 'rejected', reason: string, code: string }
+
+type PresentationSnapshot = {
+  id: string
+  tool: Tool
+  surface: Surface
+  args: Fields
+  data: Fields
+  entryRef?: string
+  expiresAt: number
+}
 
 function validBinding(binding: Binding) {
   if (!binding.targetRef?.trim() || !binding.revision?.trim() || !Array.isArray(binding.offers)) return false
@@ -42,7 +59,7 @@ async function read(tool: Tool, args: Fields, actorId: string, access: Access, e
   try {
     const data = tool.resolver.output.parse(resolved.data)
     if (resolved.binding && !validBinding(resolved.binding)) throw new TypeError('业务授权无效')
-    return { tool, args: structuredClone(args), entryRef,
+    return { tool, args: structuredClone(input), entryRef,
       data: tool.surface?.dataSchema.parse(data) ?? data, binding: structuredClone(resolved.binding) }
   } catch (err) {
     throw new AgenticError(502, CODES.domainError, tool.id + ' 输出无效，' + String(err))
@@ -51,7 +68,8 @@ async function read(tool: Tool, args: Fields, actorId: string, access: Access, e
 
 /** 每条会话一份主界面。绑定和确认凭据永不进入浏览器快照。调用方按会话串行调度。 */
 export function createWorkspace(actorId: string, now: () => number, emit: Emit,
-  navigate: (view: ReturnType<typeof presentation>, toolId: string) => string) {
+  navigate: (view: ReturnType<typeof presentation>, toolId: string) => string,
+  lookupTool: (id: string) => Tool) {
   let restrictedEntry = false
   let main: Page | undefined
   let preview: Page | undefined
@@ -62,6 +80,9 @@ export function createWorkspace(actorId: string, now: () => number, emit: Emit,
   let generation = 0
   let draftVersion = 0
   const receipts = new Map<string, { tool: Tool, request: Submit, result: SubmissionResult }>()
+  const presentations = new Map<string, PresentationSnapshot>()
+  const PRESENTATION_TTL_MS = 30 * 60_000
+  const MAX_PRESENTATIONS = 64
 
   function reset() {
     main = preview = pending = proposal = undefined
@@ -70,12 +91,87 @@ export function createWorkspace(actorId: string, now: () => number, emit: Emit,
     draftVersion = 0
   }
 
+  function prunePresentations() {
+    const current = now()
+    for (const [id, snapshot] of presentations) {
+      if (snapshot.expiresAt <= current) presentations.delete(id)
+    }
+  }
+
+  function savePresentation(page: Page, callId?: string) {
+    if (!isOpenUIConversation(page.tool.surface)) throw new Error('只有 conversation OpenUI View 可以保存展示快照')
+    const surface = page.tool.surface!
+    prunePresentations()
+    const id = callId?.trim() || randomUUID()
+    presentations.set(id, {
+      id, tool: page.tool, surface,
+      args: structuredClone(page.args), data: structuredClone(page.data),
+      entryRef: page.entryRef, expiresAt: now() + PRESENTATION_TTL_MS,
+    })
+    while (presentations.size > MAX_PRESENTATIONS) presentations.delete(presentations.keys().next().value!)
+    return id
+  }
+
+  function presentationOf(id: string) {
+    prunePresentations()
+    const snapshot = presentations.get(id)
+    if (!snapshot) stale('展示结果已过期，请重新查询')
+    return snapshot
+  }
+
+  function parsedInput(snapshot: PresentationSnapshot, raw: Fields, message: string) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      throw new AgenticError(400, CODES.badDraft, message + '必须为对象')
+    }
+    try {
+      return snapshot.tool.resolver.input.parse(raw) as Fields
+    } catch (error) {
+      throw new AgenticError(400, CODES.badDraft,
+        message + '无效，' + (error instanceof Error ? error.message : String(error)))
+    }
+  }
+
+  function inputForQuery(snapshot: PresentationSnapshot, raw: Fields) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      throw new AgenticError(400, CODES.badDraft, '查询参数必须为对象')
+    }
+    const filters = snapshot.surface.filters ?? {}
+    const next: Fields = structuredClone(snapshot.args)
+    const fields = new Map(snapshot.tool.resolver.input.fields.map(field => [field.name, field]))
+    for (const [name, value] of Object.entries(raw)) {
+      const field = fields.get(name)
+      if (!field) throw new AgenticError(403, CODES.badMaterial, '查询包含未声明字段 ' + name)
+      let normalized = value
+      const filter = filters[name]
+      if (filter) {
+        if (field.type === 'integer' || field.type === 'number') {
+          if (typeof normalized === 'string' && normalized.trim() !== '') normalized = Number(normalized)
+          if (!Number.isFinite(normalized) || (field.type === 'integer' && !Number.isSafeInteger(normalized))) {
+            throw new AgenticError(403, CODES.badMaterial, '筛选值无效：' + name)
+          }
+        }
+        if (!filter.options.some(option => option.value === normalized)) {
+          throw new AgenticError(403, CODES.badMaterial, '筛选值不在允许范围：' + name)
+        }
+      } else if (!isDeepStrictEqual(normalized, snapshot.args[name])) {
+        throw new AgenticError(403, CODES.badMaterial, '只有已声明筛选项可以改变：' + name)
+      }
+      next[name] = normalized
+    }
+    for (const [name, field] of fields) {
+      if (next[name] === undefined && field.default !== undefined) next[name] = field.default
+    }
+    return next
+  }
+
   function presentation(page: Page, policy: SessionPolicy) {
     const surface = page.tool.surface!
     const actions = available(page, policy)
+    const renderer = rendererOf(surface)
+    if (renderer.type !== 'custom') throw new AgenticError(500, CODES.badPlugin, '会话界面不能进入工作区导航')
     return {
       surface: surface.id, surfaceSpec: publicSurfaceOf(surface),
-      target: { kind: 'page' as const, view: surface.rendererId, params: structuredClone(page.data) },
+      target: { kind: 'page' as const, view: renderer.id, params: structuredClone(page.data) },
       preview: page === preview,
       ...(surface.kind === 'form' ? { form: {
         generation, draftVersion, canDiscard: !restrictedEntry, draft: structuredClone(draft), proposal: structuredClone(proposal),
@@ -145,9 +241,13 @@ export function createWorkspace(actorId: string, now: () => number, emit: Emit,
     return proposal.proposalId
   }
 
-  async function invoke(tool: Tool, raw: Fields, access: Access, scope?: { entryRef?: string, prior?: SavedDraft }, stamp?: Snapshot): Promise<ToolResult> {
+  async function invoke(tool: Tool, raw: Fields, access: Access, scope?: { entryRef?: string, prior?: SavedDraft },
+    stamp?: Snapshot, callId?: string): Promise<ToolResult> {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new AgenticError(400, CODES.badDraft, '工具参数必须为对象')
-    const { draft: patch, ...args } = raw
+    const { draft: patch, ...withPresentation } = raw
+    const args = isOpenUIConversation(tool.surface)
+      ? Object.fromEntries(Object.entries(withPresentation).filter(([name]) => name !== 'card'))
+      : withPresentation
     if (scope) restrictedEntry = !!scope.entryRef
     if (patch !== undefined && tool.surface?.kind !== 'form') throw new AgenticError(400, CODES.noDraft, '此工具不收草稿')
     if (patch !== undefined && stamp) checkStamp({ generation, draftVersion }, stamp)
@@ -170,6 +270,13 @@ export function createWorkspace(actorId: string, now: () => number, emit: Emit,
     const policy = await access(tool)
     const data = tool.toAgent(structuredClone(page.data))
     if (!tool.surface) return { state: 'answered', data }
+    if (isOpenUIConversation(tool.surface)) {
+      const snapshotId = savePresentation(page, callId)
+      return {
+        state: 'answered', data,
+        presentation: { type: 'openui', snapshotId, surface: tool.surface.id },
+      }
+    }
     const payload = patch === undefined ? undefined : checkDraft(formOf(page), patch as Fields, available(page, policy), true)
     if (!scope && tool.surface.kind === 'view' && main?.tool.surface?.kind === 'form') {
       preview = page
@@ -247,6 +354,51 @@ export function createWorkspace(actorId: string, now: () => number, emit: Emit,
     restrictEntry() { restrictedEntry = true },
     get stamp() { return { generation, draftVersion } },
     get toolId() { return main?.tool.id },
+    async openPresentation(toolId: string, args: Fields, callId: string, toolArgs: Fields, access: Access) {
+      const snapshot = presentationOf(callId)
+      if (snapshot.tool.id !== toolId) throw new AgenticError(403, CODES.badMaterial, '展示结果不属于该工具')
+      await access(snapshot.tool)
+      const actual = parsedInput(snapshot, toolArgs, '已授权的工具参数')
+      if (!isDeepStrictEqual(actual, snapshot.args)) {
+        throw new AgenticError(403, CODES.badMaterial, '已授权的工具参数与展示快照不一致')
+      }
+      const parsed = parsedInput(snapshot, inputForQuery(snapshot, args), '首屏查询参数')
+      if (!isDeepStrictEqual(parsed, snapshot.args)) {
+        throw new AgenticError(403, CODES.badMaterial, '首屏查询条件与实际授权调用不一致')
+      }
+      return {
+        snapshotId: snapshot.id, surface: snapshot.surface.id,
+        data: structuredClone(snapshot.data),
+      }
+    },
+    async refetchPresentation(callId: string, args: Fields, access: Access) {
+      const snapshot = presentationOf(callId)
+      await access(snapshot.tool)
+      const next = inputForQuery(snapshot, args)
+      const page = await read(snapshot.tool, next, actorId, access, snapshot.entryRef)
+      if (presentations.get(callId) !== snapshot) stale('展示结果已经变化，请重新查询')
+      presentations.set(callId, {
+        ...snapshot, args: structuredClone(page.args), data: structuredClone(page.data),
+        expiresAt: now() + PRESENTATION_TTL_MS,
+      })
+      return { snapshotId: callId, surface: snapshot.surface.id, data: structuredClone(page.data) }
+    },
+    async navigatePresentation(callId: string, linkId: string, rowId: unknown, access: Access) {
+      const snapshot = presentationOf(callId)
+      await access(snapshot.tool)
+      const link = snapshot.surface.rowLinks?.find(item => item.id === linkId)
+      if (!link) throw new AgenticError(403, CODES.badMaterial, '展示结果没有这个行入口')
+      const source = snapshot.data[link.source]
+      if (!Array.isArray(source)) throw new AgenticError(502, CODES.domainError, '展示结果缺少行数据')
+      const sourceField = Object.values(link.argsFromRow)[0]
+      const matches = source.filter(row => row && typeof row === 'object' &&
+        String((row as Fields)[sourceField]) === String(rowId))
+      if (matches.length !== 1) throw new AgenticError(403, CODES.badMaterial, '行标识无效或不唯一')
+      const row = matches[0] as Fields
+      const targetArgs = Object.fromEntries(Object.entries(link.argsFromRow).map(([targetField, rowField]) => [targetField, row[rowField]]))
+      const target = lookupTool(link.targetTool)
+      return invoke(target, targetArgs, access)
+    },
     async confirm(id: string, access: Access) {
       if (!pending || !id || pending.id !== id) throw new AgenticError(409, CODES.confirmationInvalid, '确认已失效')
       return submit(pending.request, access, id)

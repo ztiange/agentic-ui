@@ -54,3 +54,9 @@ body[data-mode=live] .head {margin-bottom:20px;flex-wrap:wrap}
 #tasks:not(:empty) {display:flex; flex-wrap:wrap; gap:8px; margin-bottom:18px}
 #tasks h2 {width:100%;margin:0}
 #back {margin-bottom:12px}
+
+.answer-demo {margin-top:20px;border-top:1px solid var(--line);padding-top:16px}
+.answer-demo form:not([hidden]) {display:flex;gap:8px;margin:12px 0;padding:0;border:0}
+.answer-demo input {flex:1;min-width:0;border:1px solid var(--line);border-radius:8px;padding:8px 10px;color:var(--ink)}
+.answer-demo button {border:0;border-radius:8px;padding:8px 12px;background:var(--accent);color:white}
+.answer-demo .note:not(:empty) {margin:10px 0}

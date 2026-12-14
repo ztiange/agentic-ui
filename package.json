@@ -18,6 +18,8 @@
   },
   "scripts": {
     "test": "node --test 'test/*.test.ts' 'design/agentic-ui/examples/*.test.ts'",
+    "test:openui": "node --test 'test/openui*.test.ts' test/queue-open.test.ts test/model-card.test.ts test/dsh-answer.test.ts test/dsh-entry.test.ts test/catalog.test.ts",
+    "demo:openui": "node --test --test-reporter=spec --test-name-pattern='OpenUI 工单演示' test/openui-plugin.test.ts",
     "build": "node workspace/build.ts",
     "typecheck": "npm run build && tsc -p tsconfig.json --noEmit",
     "build:sdk": "npm --prefix sdk run build",
@@ -28,6 +30,12 @@
     "demo": "node workspace/run.ts",
     "demo:dsh": "dsh --profile agentic-ui --host 127.0.0.1 --port 3083",
     "demo:tickets": "node workspace/run.ts"
+  },
+  "dependencies": {
+    "@openuidev/lang-core": "1.3.0",
+    "@openuidev/react-lang": "1.3.0",
+    "@openuidev/react-ui": "0.20.3",
+    "zod": "3.25.76"
   },
   "devDependencies": {
     "@types/node": "22.20.7",

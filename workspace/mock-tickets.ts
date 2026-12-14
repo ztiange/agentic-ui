@@ -6,15 +6,27 @@ import type { TaskService } from '../src/task-driver.ts'
 import { AgenticError } from '../src/protocol.ts'
 
 export function createMockTickets(actor: string, now = Date.now) {
-  function item(id: string, title: string, description: string) {
+  const base = now()
+  function item(id: string, title: string, category: string, daysAgo: number, description: string) {
     const data: Ticket = { id, title, description, state: 'pending', notes: [] }
-    return { data, revision: 1, entry: randomUUID(), direct: randomUUID(), scoped: randomUUID(),
+    const createdAt = new Date(base - daysAgo * 86_400_000).toISOString().slice(0, 10)
+    return { data, category, createdAt, revision: 1, entry: randomUUID(), direct: randomUUID(), scoped: randomUUID(),
       task: { id: 'triage-' + id, type: 'ticket.triage', title } }
   }
   const items = [
-    item('T-1001', '发票抬头需要修改', '客户希望修改上周订单的发票抬头，已提交新资料。'),
-    item('T-1002', '核对重复扣款', '客户反映同一笔订单被扣款两次，请核对支付记录。'),
+    item('T-1001', '发票抬头需要修改', '发票', 5, '客户希望修改上周订单的发票抬头，已提交新资料。'),
+    item('T-1002', '核对重复扣款', '支付', 2, '客户反映同一笔订单被扣款两次，请核对支付记录。'),
+    item('T-1018', '重新开具电子发票', '发票', 0, '客户要求按更正后的开票信息重新开具电子发票。'),
+    item('T-0995', '补寄商品未送达', '物流', 9, '客户尚未收到补寄的商品，请核实物流状态。'),
+    item('T-0984', '退款进度查询', '支付', 15, '客户尚未收到退款，请核对退款进度。'),
+    item('T-0962', '电子发票未收到', '发票', 25, '请核对收件邮箱和电子发票的发送记录。'),
   ]
+  // 查询与办理读同一份状态。只返回当前用户有权查看的待处理摘要。
+  function pending(actorId: string) {
+    if (actorId !== actor) throw new AgenticError(403, 'no-ticket', '无权查询该队列')
+    return items.filter(item => item.data.state === 'pending').map(({ data, category, createdAt }) =>
+      ({ id: data.id, title: data.title, category, createdAt }))
+  }
   const tasks: TaskService = {
     async list() { return items.filter(x => x.data.state === 'pending').map(x => ({ ...x.task })) },
     async detail(id) {
@@ -78,5 +90,5 @@ export function createMockTickets(actor: string, now = Date.now) {
       return { state: 'committed', data: { ...data } }
     },
   }
-  return { tasks, tickets }
+  return { tasks, tickets: { ...tickets, pending } }
 }

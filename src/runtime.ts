@@ -84,7 +84,8 @@ export function createRuntime(options: RuntimeOptions) {
           status: 'dispatched', expiresAt: now() + NAVIGATION_TTL_MS })
         publish({ ...view, commandId, kind: EVENTS.navigate, sessionId: id })
         return commandId
-      }),
+      },
+      lookup),
   })
   const { allowed, withSession, openScoped, openFree } = sessions
   function requireSession(sessionId: unknown): string {
@@ -139,6 +140,12 @@ export function createRuntime(options: RuntimeOptions) {
       .map(describeTool).sort((a,b) => Number(!!a.surfaceId) - Number(!!b.surfaceId))
   }
 
+  function answerPrompt(sessionId: string | null, name: string, mode: 'chat' | 'demo') {
+    if (!sessionId || !host.session.policyFor(sessionId)?.interactiveAnswers || !allowed(sessionId, name)) return ''
+    const tool = catalog.tools.get(name)
+    return tool?.answer?.prompt(describeTool(tool).parameters, mode) ?? ''
+  }
+
   function promptSections(): PromptSection[] {
     return [
       { name: namespace + ':surfaces', order: 9000, text: ({ sessionId }) => {
@@ -148,6 +155,10 @@ export function createRuntime(options: RuntimeOptions) {
         return ['可用界面工具（已派发不代表用户已看到）',
           ...tools.map(t => t.name + ' ' + t.title + ' ' + t.description)].join('\n')
       } },
+      ...[...catalog.tools.values()].filter(tool => tool.answer).map(({ id }): PromptSection => ({
+        name: namespace + ':answer-' + id, order: 9050,
+        text: ({ sessionId }) => answerPrompt(sessionId, id, 'chat'),
+      })),
       { name: namespace + ':context', order: 9100, text: ({ sessionId }) => sessionId ? sessions.prompt(sessionId) : '' },
       { name: namespace + ':selection-context', order: 9200, text: ({ sessionId }) => consumeSelectionSection(sessionId) },
     ]
@@ -160,8 +171,9 @@ export function createRuntime(options: RuntimeOptions) {
         try {
           // 入队前记录工作区版本，排队期间的人工编辑优先。
           const stamp = sessions.get(id)?.workspace.stamp ?? { generation: 0, draftVersion: 0 }
-          const { toolId, args } = structuredClone(call)
-          return await withSession(id, (ws, access) => ws.invoke(lookup(toolId), args, access, undefined, stamp))
+          const { toolId, args, callId } = structuredClone(call)
+          return await withSession(id, (ws, access) =>
+            ws.invoke(lookup(toolId), args, access, undefined, stamp, callId))
         } catch (error) {
           const e = toAgenticError(error, CODES.domainError, '工具执行失败')
           return { state: 'rejected', code: e.code, reason: e.message }
@@ -183,6 +195,12 @@ export function createRuntime(options: RuntimeOptions) {
       confirm: (confirmationId: string) => withSession(id, (ws, access) => ws.confirm(confirmationId, access), req),
       back: () => withSession(id, (ws, access) => ws.back(access), req),
       discard: (stamp: Snapshot) => withSession(id, async ws => ws.discard(stamp), req),
+      openUI: (tool: string, args: Fields, callId: string, toolArgs: Fields) =>
+        withSession(id, (ws, access) => ws.openPresentation(tool, args, callId, toolArgs, access), req),
+      queryUI: (callId: string, args: Fields) =>
+        withSession(id, (ws, access) => ws.refetchPresentation(callId, args, access), req),
+      openRow: (callId: string, link: string, rowId: unknown) =>
+        withSession(id, (ws, access) => ws.navigatePresentation(callId, link, rowId, access), req),
     }
   }
 
@@ -190,10 +208,14 @@ export function createRuntime(options: RuntimeOptions) {
   async function executeTool(name: string, args: Fields, exec: unknown) {
     const sessionId = host.session.currentOf(exec)
     if (!sessionId) return { status: 'unavailable', message: '缺少会话身份' }
-    const result = await agentFor({ sessionId }).invoke({ toolId: name, args })
+    const callId = typeof (exec as any)?.callId === 'string' ? String((exec as any).callId) : undefined
+    const result = await agentFor({ sessionId }).invoke({ toolId: name, args, callId })
     if (result.state === 'rejected') return { status: 'error', code: result.code, message: result.reason, data: null }
     const { state, data, ...meta } = result
-    return { status: 'ok', data: state === 'answered' ? data : { ...data, ...meta, status: state } }
+    if ('presentation' in meta) {
+      return { status: 'ok', data, presentation: meta.presentation }
+    }
+    return { status: 'ok', data: Object.keys(meta).length ? { ...data, ...meta, status: state } : data }
   }
 
   // ───────────────────────── 装配 ─────────────────────────
@@ -226,7 +248,7 @@ export function createRuntime(options: RuntimeOptions) {
   }
   return {
     handler, mount, routes, namespace, install, get surfaces() { return surfaces },
-    openFree, openScoped, agentFor, workspaceFor, toolSpecs, promptSections, executeTool,
+    openFree, openScoped, agentFor, workspaceFor, toolSpecs, promptSections, answerPrompt, executeTool,
     // 宿主主动切换已授权的工作区。模型和客户端没有指定任意目标会话的接口。
     async focusSession(from: SessionRef, to: SessionRef) {
       const { accountId } = await identityOf()

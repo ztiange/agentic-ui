@@ -1,5 +1,5 @@
 import { createViewRegistry, el, VIEW_STYLES } from '../render/views.mjs'
-import { DEMO_UTTERANCES, VIEWS, workspaceConnection, PROTOCOL_VERSION as VERSION } from '../build/views.js'
+import { answers, DEMO_UTTERANCES, VIEWS, workspaceConnection, PROTOCOL_VERSION as VERSION } from '../build/views.js'
 
 const dev = document.body.dataset.mode === 'dev'
 const views = createViewRegistry(VIEWS)
@@ -24,6 +24,79 @@ function log(text) {
   item.prepend(el('time', '', new Date().toLocaleTimeString('zh-CN', { hour12: false })))
   $('log').prepend(item)
   while ($('log').children.length > 16) $('log').lastElementChild.remove()
+}
+
+// 与 DSH 共用能力声明的回答视图。每张示例卡片拥有独立的挂载和卸载周期。
+function mountDemos(session) {
+  if (session.mode === 'text') return
+  const tools = session.specs.map(spec => spec.name)
+  const demos = answers.filter(answer => answer.demo && tools.includes(answer.tool))
+  if (!demos.length) return
+  const configured = request('/dev/model').then(result => result.configured, () => false)
+  const context = {
+    sessionId: session.id, tools,
+    callTool: async (name, args) => (await request('/dev/tool', { name, args, sessionId: session.id })).result,
+    openUI: async input => request('/agentic/openui/open', { ...input, sessionId: session.id }),
+    queryUI: async input => request('/agentic/openui/query', { ...input, sessionId: session.id }),
+    openRow: async input => (await request('/agentic/openui/row', { ...input, sessionId: session.id })).result,
+    opened: () => { if (session === active) session.workspace?.refresh() },
+  }
+  let sequence = 0
+  session.demos = demos.map(answer => {
+    const panel = el('section', 'answer-demo')
+    const form = el('form')
+    const input = el('input')
+    input.value = answer.demo.question
+    input.required = true
+    input.setAttribute('aria-label', answer.demo.title)
+    const submit = el('button', '', '生成查询卡片')
+    const status = el('div', 'note')
+    status.setAttribute('role', 'status')
+    const host = el('div')
+    form.append(input, submit)
+    form.hidden = true
+    configured.then(enabled => { form.hidden = !enabled })
+    panel.append(el('h2', '', answer.demo.title), form, status, host)
+    document.querySelector('.preview').append(panel)
+    let dispose
+    async function show(program, args = {}) {
+      const valid = answer.programOf(JSON.stringify({ card: program }))
+      if (!valid) throw new Error('查询程序未通过当前工具的组件与筛选校验')
+      const callId = 'demo-' + session.id + '-' + answer.tool + '-' + (++sequence)
+      status.textContent = '正在查询…'
+      const { result } = await request('/dev/tool', {
+        // card 与业务参数在同一次授权调用里提交，卡片只读取这次调用保存的快照。
+        name: answer.tool, args: { ...args, card: program }, sessionId: session.id, callId,
+      })
+      if (result.status !== 'ok') throw new Error(result.message || '查询失败')
+      const invocation = { callId: result.callId ?? callId, args }
+      const next = el('div')
+      const cleanup = answer.mount(next, valid, context, invocation)
+      dispose?.()
+      dispose = cleanup
+      host.replaceChildren(next)
+      status.textContent = '已显示同一次授权查询的结果'
+    }
+    void show(answer.demo.program, answer.demo.args).catch(error => { status.textContent = error.message })
+    form.onsubmit = async event => {
+      event.preventDefault()
+      submit.disabled = true
+      status.textContent = '正在生成…'
+      try {
+        const result = await request('/dev/generate', {
+          question: input.value, sessionId: session.id, tool: answer.tool,
+        })
+        if (session !== active) return
+        await show(result.program, result.args)
+        status.textContent = '模型已生成 · ' + result.model
+      } catch (error) {
+        status.textContent = '生成失败 · ' + error.message
+      } finally {
+        submit.disabled = false
+      }
+    }
+    return () => { dispose?.(); panel.remove() }
+  })
 }
 
 function note(text, error = false) {
@@ -88,6 +161,7 @@ function controls(session) {
     $('says').append(button)
   }
   $('tool').onchange = () => configure(session, $('tool').value)
+  mountDemos(session)
   const initial = examples.find(item => item.queryTool) ?? examples[0]
   configure(session, initial?.name ?? specs[0]?.name, initial?.args)
   $('runner').onsubmit = async event => {
@@ -200,6 +274,7 @@ async function openSession(id, mode) {
   // 每次切换都生成新对象。A → B → A 时，第一次 A 的迟到响应也不能更新当前面板。
   active?.source?.close()
   active?.workspace?.close()
+  for (const dispose of active?.demos ?? []) dispose()
   $('back')?.remove()
   $('tasks')?.replaceChildren()
   const session = { id, mode, connected: false }

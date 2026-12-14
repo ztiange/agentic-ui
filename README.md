@@ -25,6 +25,8 @@ npm run demo
 
 已保存的草稿在会话内恢复。尚未点击「保存草稿」的输入只在本地编辑。开发页刷新后创建新的漫游会话。演示工单与会话索引保存在内存，服务重启后重置。
 
+交互视图会同时展示工单 OpenUI 查询、天气预报和行情快照。改卡片筛选只调用当前业务 Resolver，点击工单行才通过 `ticket_open` 打开左侧 Form。展开工具过程不会复制卡片，仅文字会话保留原生回答。
+
 ## 从哪里读代码
 
 ```mermaid
@@ -57,7 +59,7 @@ classDiagram
 
 ### 接入应用和能力
 
-[应用清单](workspace/enabled.json) 中的 `demo` 组合问候、天气、行情、文件四种能力，`support` 提供工单能力。一个会话可以同时使用两个应用的工具。详见[应用装配和权限](design/agentic-ui/modules.md#application)。
+[应用清单](workspace/enabled.json) 中的 `demo` 组合问候、天气、行情、文件四种能力，`support` 组合 [OpenUI 工单查询](capabilities/ticket-query/) 和 [工单办理](capabilities/tickets/)。一个会话可以同时使用两个应用的工具。详见[应用装配和权限](design/agentic-ui/modules.md#application)。
 
 从旧接口迁移时，把 `Plugin` 和 `definePlugin` 改为 `Capability` 和 `defineCapability`，从 `agentic-ui/application` 或包根导入。将原 `plugins` 数组放到应用的 `capabilities` 中，通过 `createRuntime({ ...options, applications: [app] })` 或挂载前的 `runtime.install(app)` 登记应用。DSH 仍用原来的插件安装命令。
 
@@ -65,6 +67,12 @@ classDiagram
 2. 若有界面，在同目录 `client.tsx` 用 `defineRenderer` 声明组件和共享数据契约。浏览器只加载客户端和共享契约。参考 [Hello](capabilities/hello-world/capability.ts)、[天气](capabilities/weather/capability.ts)、[工单](capabilities/tickets/capability.ts)。
 3. 在 [enabled.json](workspace/enabled.json) 的目标应用中把目录 ID 加入 `capabilities`。`npm run build` 会校验重复 ID、组件归属、输入示例及两端数据契约。服务端依赖由 [catalog.ts](workspace/catalog.ts) 与组合根注入。
 4. 独立接入时可调用 [verifyInvariants](src/invariants.ts) 验证工具、显示目标和建议边界。它会在指定测试会话打开页面和忽略建议，业务提交与确认另有[端到端测试](test/tickets.e2e.test.ts)。
+
+### OpenUI View 与定制 View
+
+OpenUI 去掉的是每个需求各自的页面实现，不是业务声明。能力仍需定义 Resolver、数据 Schema、允许筛选的字段、行入口和回答提示词。模型程序只能在这些声明内组合官方组件、字段与顺序。Runtime 负责授权、首屏快照、合法重查和行对象校验，构建器负责按需接入一次共享 Renderer。
+
+旧定制 View 由开发者用 React 固定组件树与交互。OpenUI View 让模型在已注册的数据和组件范围内生成布局，并使用共享运行时管理筛选和导航。两者都保留确定性业务边界。独立查看、固化交互或需要专用复杂组件时仍可使用定制 View，会话内可变布局使用 OpenUI。
 
 ### 在其他项目开发插件
 
@@ -134,6 +142,9 @@ sequenceDiagram
 | GET `/status`、`/surfaces` | 握手、列出授权界面 |
 | GET `/events`、`/workspace` | 先订阅 SSE，再取当前快照和待发引用，重连时不用重放旧命令 |
 | POST `/navigate/ack` | 传 `commandId`、`status`，同会话同结果可重复回报 |
+| POST `/openui/open` | 以 Tool 业务参数和本轮 `callId` 读取同一份授权展示快照 |
+| POST `/openui/query` | 对已声明筛选字段重查同一 Tool，拒绝跨工具、非法选项与未声明字段 |
+| POST `/openui/row` | 只接受快照中的行标识和已声明入口，按目标 Tool 权限打开工作区 |
 | POST `/selection` | 传 `surface` 和 `items`。待发引用随下一轮提示消费，空列表清除 |
 | POST `/edit`、`/discard` | 携带 `generation` 和 `draftVersion`，保存草稿时加 `fields` |
 | POST `/proposals/settle` | 传 `proposalId` 和 `outcome`，取值 `accepted` 或 `dismissed` |
@@ -147,6 +158,8 @@ sequenceDiagram
 
 `npm run demo:dsh` 使用本地 `agentic-ui` profile。先通过启动时终端显示的完整地址完成本机认证，然后在同一浏览器打开[工作台](http://127.0.0.1:3083/?agentic=1)。认证链接请勿分享。
 
+工作台默认使用生产布局，只保留工作区标题、当前业务视图和选中提示。需要演示会话切换、待办或连接日志时，打开 `?agentic=1&layout=debug`。两种布局的可见项集中在 [`layout.ts`](workspace/dsh/src/client/layout.ts)，可按宿主需要调整，不影响业务视图本身。
+
 **首次安装**　在具备 DSH CLI 的环境执行以下命令。已有 profile 时跳过初始化和链接步骤。
 
 ```sh
@@ -159,7 +172,7 @@ npm run demo:dsh
 ```
 
 - [服务端](workspace/dsh/index.js)在 DSH 完成认证后为当前演示操作员登记会话。普通 DSH 会话保留原工具。文字模式只安装查询工具。图形模式可在对话中要求「依次处理当前待办」，由宿主导航工具 `open_pending_tasks` 唤起首项。
-- [客户端](workspace/dsh/src/client/index.tsx)左侧展示工作区，右侧保留 DSH 原生会话。点击待办同时切换两侧。点击「A · 交互视图」可回到漫游会话。
+- [客户端](workspace/dsh/src/client/index.tsx)左侧展示工作区，右侧保留 DSH 原生会话。调试布局中点击待办会同时切换两侧，点击「A · 交互视图」可回到漫游会话。
 - 模型使用 DSH 保存的默认 `DEEPSEEK_API_KEY`。DSH 插件不读取或保存密钥。调用模型会消耗该账号额度。
 - 当前示例是单操作员内存环境。会话上下文、应用与会话的技能名会进入提示词，工具按白名单注册。生产宿主需落实账户和工作区隔离、会话索引持久化、真实技能加载及业务授权。DSH 自有历史由 DSH 管理。
 
@@ -168,3 +181,4 @@ npm run demo:dsh
 - [天气](capabilities/weather/)默认查询 Open-Meteo。上海使用固定坐标，其他城市先请求地理编码。离线可用 `AGENTICUI_WEATHER_SOURCE=fixture npm run demo` 查看上海样例。图形模式和文字模式共用 Resolver。
 - [行情](capabilities/quotes/)按 `symbols` 读取腾讯行情快照，区分未识别、无数据和超过上限的标的。网络失败时返回错误。测试使用离线样本。
 - [文件](capabilities/files/)只读取项目根内的目录信息。使用 `path` 和 `ext` 过滤，每次最多引用 20 项，加入对话后可预览或移除。
+- [OpenUI 工单查询](capabilities/ticket-query/)通过 `tickets_query` 在交互会话的最终回答中显示卡片。改筛选只重查数据，点击行通过 [工单办理](capabilities/tickets/) 的 `ticket_open` 打开表单。两个能力可按需单独启用。

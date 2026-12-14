@@ -44,6 +44,8 @@ classDiagram
 
 **映射只声明一次。** 业务装配代码将任务类型绑定到能力导出的具体 Tool。任务驱动负责选择入口，运行时负责调用。能力与运行时都无需导入任务模块。
 
+**OpenUI 是可选适配器。** Tool 通过 Surface 声明 `renderer: { type: 'openui' }` 和 `placement: 'conversation'` 后，[构建器](../../workspace/build.ts)才接入共享 [`src/openui/answer.tsx`](../../src/openui/answer.tsx)。Runtime 核心不导入 React 或 OpenUI，能力目录也不持有专属组件。Renderer 只读取 Runtime 保存的授权展示快照，并受工具声明约束。
+
 ## 02　任务驱动模块
 
 **职责**　从业务端取得待办，按任务类型选择 Tool 和会话配置，直接调用 `Runtime.openScoped()` 唤起或恢复主题会话。
@@ -417,9 +419,24 @@ export interface Tool<I = unknown, D = unknown> {
 export interface SurfaceBase<D> {
   id: string
   title: string
-  rendererId: string
   dataSchema: Schema<D>
   selection?: { noun: string, max: number }
+  rendererId?: string
+  renderer?:
+    | { type: 'custom', id: string }
+    | { type: 'openui' }
+  placement?: 'conversation' | 'workspace'
+  filters?: Readonly<Record<string, {
+    label: string
+    options: readonly { label: string, value: string | number }[]
+  }>>
+  rowLinks?: readonly {
+    id: string
+    label: string
+    source: string
+    targetTool: string
+    argsFromRow: Readonly<Record<string, string>>
+  }[]
 }
 
 export type Surface<D> = View<D> | Form<D>

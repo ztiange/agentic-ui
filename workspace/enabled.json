@@ -1,4 +1,4 @@
 [
   { "id": "demo", "name": "通用示例", "capabilities": ["hello-world", "weather", "quotes", "files"] },
-  { "id": "support", "name": "工单服务", "skills": ["ticket-common"], "capabilities": ["tickets"] }
+  { "id": "support", "name": "工单服务", "skills": ["ticket-common"], "capabilities": ["tickets", "ticket-query"] }
 ]

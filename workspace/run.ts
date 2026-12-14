@@ -19,6 +19,8 @@ import { NAMESPACE, createDemoDomain } from './compose.ts'
 import { mountTasks } from './tasks.ts'
 import { buildWorkspace } from './build.ts'
 import { serveExamples } from './static.ts'
+import { generateCardProgram, modelConfigured } from './model.ts'
+import { programFromArgs, queryArgsOfProgram } from '../src/openui/program.ts'
 
 const options = { port: 7802, workspace: '/tmp/agenticui-workspace' }
 const argv = process.argv.slice(2)
@@ -43,11 +45,11 @@ for (let index = 0; index < argv.length; index += 1) {
   }
 }
 
-await buildWorkspace()
+const registry = await buildWorkspace()
 const textSessions = new Set<string>()
 const domain = createDemoDomain()
 const port = createTestHostPort({
-  policyFor: id => ({ tools: textSessions.has(id) ? queries : 'all' }),
+  policyFor: id => ({ tools: textSessions.has(id) ? queries : 'all', interactiveAnswers: !textSessions.has(id) }),
 })
 
 const host = createRuntime({
@@ -110,9 +112,38 @@ port.http.route('/dev', async (req, res) => {
     if (method === 'POST' && rest === 'tool') {
       const body = await readJson(req)
       const name = typeof body.name === 'string' ? body.name : ''
+      const callId = typeof body.callId === 'string' ? body.callId : undefined
       if (name === '') throw new Error('缺少 name')
       const sessionId = typeof body.sessionId === 'string' ? body.sessionId : null
-      send(res, 200, { ok: true, result: await port.callTool(name, body.args ?? {}, sessionId) })
+      send(res, 200, { ok: true, result: await port.callTool(name, body.args ?? {}, sessionId, callId) })
+      return
+    }
+    if (method === 'GET' && rest === 'model') {
+      send(res, 200, { ok: true, configured: modelConfigured() })
+      return
+    }
+    if (method === 'POST' && rest === 'generate') {
+      const body = await readJson(req)
+      const question = typeof body.question === 'string' ? body.question.trim() : ''
+      if (question === '') throw new Error('缺少 question')
+      if (!port.inspect.sessions.has(body.sessionId)) throw new Error('未知会话')
+      const prompt = host.answerPrompt(body.sessionId, body.tool, 'demo')
+      if (!prompt) throw new Error('当前会话无法使用该回答扩展')
+      const generated = await generateCardProgram(question, prompt)
+      const tool = registry.applications
+        .flatMap(application => application.capabilities)
+        .flatMap(capability => capability.tools)
+        .find(item => item.id === body.tool)
+      const program = tool
+        ? programFromArgs(
+            JSON.stringify({ card: generated.program }),
+            tool.id,
+            tool.surface?.filters,
+          )
+        : null
+      const args = program ? queryArgsOfProgram(program, body.tool) : null
+      if (!program || !args) throw new Error('模型没有生成可通过校验的查询程序')
+      send(res, 200, { ok: true, ...generated, program, args })
       return
     }
     send(res, 404, { ok: false, code: 'unknown-route', message: `dev 端点没有 ${url.pathname}` })
@@ -139,6 +170,8 @@ workspace 已在 ${url} 运行（协议 v${PROTOCOL_VERSION}，前缀 /agentic�
              GET  /dev/context?sessionId=<id>             ← 看模型下一轮会看到的 prompt 段
              POST /dev/prompt { sessionId }              ← 模拟下一轮并消费引用
              POST /dev/tool  { name, args?, sessionId }   ← 模拟模型调工具（仅示例）
+             GET  /dev/model                              ← 真实模型是否已配置密钥
+             POST /dev/generate { question, sessionId, tool }  ← 真实模型按回答扩展提示词生成程序
   壳         ${url}/ui/      ← 开发页，可切换会话、编辑参数、预览提示词
              ${url}/live-ui/?sessionId=<id> ← 当前会话的独立视图
 

@@ -44,12 +44,38 @@ export interface Action<I extends Fields = Fields, O extends Fields = Fields> {
   executor: Executor<I, O>
 }
 
+export type RendererDeclaration =
+  | { type: 'custom', id: string }
+  | { type: 'openui' }
+export type SurfacePlacement = 'conversation' | 'workspace'
+export interface FilterOption {
+  label: string
+  value: string | number
+}
+export interface FilterDeclaration {
+  label: string
+  options: readonly FilterOption[]
+}
+/** 从只读结果中的真实行派生受控导航；模型不能指定目标工具或业务对象。 */
+export interface RowLink {
+  id: string
+  label: string
+  source: string
+  targetTool: string
+  argsFromRow: Readonly<Record<string, string>>
+}
+
 interface SurfaceBase<D extends Fields> {
   id: string
   title: string
-  rendererId: string
+  /** 旧版定制视图入口；等价于 renderer: { type: 'custom', id }。 */
+  rendererId?: string
+  renderer?: RendererDeclaration
+  placement?: SurfacePlacement
   dataSchema: Schema<D>
   selection?: { noun: string, max?: number }
+  filters?: Readonly<Record<string, FilterDeclaration>>
+  rowLinks?: readonly RowLink[]
 }
 export interface View<D extends Fields = Fields> extends SurfaceBase<D> {
   kind: 'view'
@@ -61,6 +87,22 @@ export interface Form<D extends Fields = Fields> extends SurfaceBase<D> {
   actions: readonly Action[]
 }
 export type Surface<D extends Fields = Fields> = View<D> | Form<D>
+
+/** 新旧声明归一化。目录校验会先拒绝相互冲突的字段。 */
+export function rendererOf(surface: Surface): RendererDeclaration {
+  if (surface.renderer) return surface.renderer
+  if (surface.rendererId) return { type: 'custom', id: surface.rendererId }
+  throw new TypeError(surface.id + ' 缺少渲染声明')
+}
+
+export function placementOf(surface: Surface): SurfacePlacement {
+  return surface.placement ?? 'workspace'
+}
+
+export function isOpenUIConversation(surface?: Surface): boolean {
+  return surface?.kind === 'view' && rendererOf(surface).type === 'openui' &&
+    placementOf(surface) === 'conversation'
+}
 export type ToolRef<I extends Fields> = {
   readonly id: string
   readonly resolver: Pick<Resolver<I, Fields>, 'input'>
@@ -70,6 +112,11 @@ export interface Tool<I extends Fields = Fields, D extends Fields = Fields> {
   description: string
   resolver: Resolver<I, D>
   surface?: Surface<D>
+  /** 只读工具可在会话内展示交互回答，客户端按工具 ID 匹配。 */
+  answer?: {
+    prompt(inputSchema: Fields, mode: 'chat' | 'demo'): string
+    demo?: { title: string, question: string, program: string, args?: Fields }
+  }
   toAgent(data: D): Fields
 }
 export interface Application {

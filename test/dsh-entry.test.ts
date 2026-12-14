@@ -77,11 +77,12 @@ test('DSH 只给服务端创建的演示 Agent 安装工具、限制和提示段
   async function enroll(trusted = true, method = 'POST', query = '') {
     let status = 0
     let sessionId: string | undefined
+    let hasTasks: boolean | undefined
     await routes.get(path)!({ url: path + query, method, trusted }, {
       writeHead(code: number) { status = code },
-      end(data: string) { sessionId = JSON.parse(data).sessionId },
+      end(data: string) { ({ sessionId, hasTasks } = JSON.parse(data)) },
     })
-    return { status, sessionId }
+    return { status, sessionId, hasTasks }
   }
   assert.equal((await enroll(false)).status, 403)
   assert.equal((await enroll(true, 'GET')).status, 405)
@@ -95,6 +96,7 @@ test('DSH 只给服务端创建的演示 Agent 安装工具、限制和提示段
   const [one, two] = await Promise.all([enroll(), enroll()])
   assert.equal(one.status, 200)
   assert.ok(one.sessionId)
+  assert.equal(one.hasTasks, true)
   assert.deepEqual(two, one)
   assert.deepEqual(await enroll(), one)
   assert.equal(attempts, 2)
@@ -105,19 +107,47 @@ test('DSH 只给服务端创建的演示 Agent 安装工具、限制和提示段
   const expected = createRuntime({ ...createDemoDomain(), host: createTestHostPort() })
   assert.deepEqual(tools, [...expected.toolSpecs().map(spec => spec.name), 'extra_open', 'open_pending_tasks'])
   assert.ok(tools.includes('greet_ui_hello_person'))
-  assert.deepEqual(prompts, ['greet:surfaces', 'greet:context', 'greet:selection-context'])
+  assert.deepEqual(prompts, [
+    'greet:surfaces',
+    'greet:answer-weather_openui_query',
+    'greet:answer-quotes_openui_query',
+    'greet:answer-tickets_query',
+    'greet:context',
+    'greet:selection-context',
+  ])
   assert.equal(restrictions.length, 1)
   assert.equal((await enroll(true, 'POST', '?mode=unknown')).status, 400)
   const before = tools.length
   const text = () => enroll(true, 'POST', '?mode=text')
   const [second, same] = await Promise.all([text(), text()])
   assert.equal(second.status, 200)
+  assert.equal(second.hasTasks, false)
   assert.notEqual(second.sessionId, one.sessionId)
   assert.deepEqual(second, same)
   assert.deepEqual(await enroll(true, 'POST', '?mode=visual'), one)
   assert.equal(attempts, 3)
-  assert.deepEqual(tools.slice(before), ['weather_query'])
+  assert.deepEqual(tools.slice(before), ['weather_query', 'weather_openui_query', 'quotes_openui_query', 'tickets_query'])
   assert.equal(restrictions.length, 2)
+  async function query(sessionId: string | undefined, name: string, trusted = true) {
+    const url = '/agentic-workspace/query'
+    let status = 0
+    let body
+    await routes.get(url)!({
+      url, trusted, method: 'POST',
+      async *[Symbol.asyncIterator]() { yield Buffer.from(JSON.stringify({ sessionId, name, args: { days: 30 } })) },
+    }, {
+      writeHead(code: number) { status = code },
+      end(data: string) { body = JSON.parse(data) },
+    })
+    return { status, body }
+  }
+  assert.equal((await query(one.sessionId, 'tickets_query', false)).status, 403)
+  assert.equal((await query(second.sessionId, 'tickets_query')).status, 403)
+  assert.equal((await query('ordinary', 'tickets_query')).status, 403)
+  assert.equal((await query(one.sessionId, 'unknown')).status, 403)
+  const result = await query(one.sessionId, 'tickets_query')
+  assert.equal(result.status, 200)
+  assert.equal((result.body as any).result.data.totalCount, 6)
   const snapshot = '/agentic-workspace/selection'
   function read(id: string, trusted = true) {
     let status = 0

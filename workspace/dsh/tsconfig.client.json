@@ -2,8 +2,8 @@
   "extends": "./tsconfig.dsh.json",
   "compilerOptions": {
     "target": "ES2022",
-    "module": "commonjs",
-    "moduleResolution": "node",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
     "jsx": "react-jsx",
     "strict": true,
     "skipLibCheck": true,
@@ -16,5 +16,5 @@
     "noEmit": true,
     "noEmitOnError": true
   },
-  "include": ["src/client/**/*.ts", "src/client/**/*.tsx"]
+  "include": ["src/client/**/*.ts", "src/client/**/*.tsx", "../../src/**/*.d.ts"]
 }

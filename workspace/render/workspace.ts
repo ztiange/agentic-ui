@@ -47,6 +47,8 @@ export function workspaceConnection(id: string, handlers: Handlers) {
       void refresh().catch(fail)
       if (withTasks) void tasks().catch(fail)
     },
+    /** 宿主侧动作（如卡片打开工单）改变了工作区后，重读快照刷新左栏。 */
+    refresh() { void refresh().catch(fail) },
     receive(event: any) {
       if (!active || event.sessionId !== id) return
       if (event.kind === 'session-focus') handlers.focus(event.nextSessionId)

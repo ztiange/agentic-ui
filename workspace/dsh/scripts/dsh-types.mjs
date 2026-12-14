@@ -44,7 +44,7 @@ const pkg = path.join(modules, '@deepseek-ai', '*')
 const config = {
   compilerOptions: {
     baseUrl: '.',
-    // 只用 node10 解析；exports 子路径（/client）在这里没有目录落点，因此直接指向 .d.ts。
+    // DSH 包位于工程外，子路径（/client）直接指向安装目录下的声明。
     // 更具体的子路径写在前面：TS 按声明顺序取第一个匹配。
     paths: {
       '@deepseek-ai/*/client': [path.join(pkg, 'lib/types/client/index.d.ts')],
