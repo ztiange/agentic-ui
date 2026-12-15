@@ -2,7 +2,7 @@
 
 一个允许 Agent 在确定性业务边界内，通过自然语言与结构化交互协同完成业务任务的框架。
 
-[三模块设计与 UML](design/agentic-ui/modules.md) · [天气与工单示例](design/agentic-ui/capability-examples.md) · [完整示例代码](design/agentic-ui/examples/capability-walkthrough.ts)
+[三模块设计与 UML](design/agentic-ui/modules.md) · [天气与工单示例](design/agentic-ui/capability-examples.md) · [端到端用例](test/capability-walkthrough.test.ts) · [插件示例](examples/dsh-tickets/)
 
 ## 本地运行
 
@@ -12,11 +12,14 @@
 pnpm install
 npm run typecheck
 npm test
-node design/agentic-ui/examples/capability-walkthrough.ts
 npm run demo
 ```
 
-打开[开发页](http://127.0.0.1:7802/ui/)。开发页以按钮模拟模型选择工具，实际使用相同的能力、运行时和 HTTP 协议。可按以下顺序验证。
+`npm test` 包含[天气与工单端到端用例](test/capability-walkthrough.test.ts)。它用固定天气数据和内存工单，在本机临时端口模拟浏览器连接，依次验证天气查询、读取表单值、采用建议、保存备注和待办分诊，结束后自动关闭服务。单独运行使用 `node --test test/capability-walkthrough.test.ts`。
+
+`examples/` 只保留面向第三方开发者的 [DSH 工单回访插件](examples/dsh-tickets/)。
+
+运行 `npm run demo` 后打开[开发页](http://127.0.0.1:7802/ui/)。开发页以按钮模拟模型选择工具，实际使用相同的能力、运行时和 HTTP 协议。可按以下顺序验证。
 
 1. 点击「查看工单 T-1001」，填写备注并点击「保存备注」。直接打开只有保存备注权限。
 2. 点击待办「发票抬头需要修改」。同一张表单保留刚才的备注，并展示分诊动作。填写「待核实」并选择「退回」，无需先保存草稿。

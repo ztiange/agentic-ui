@@ -1,6 +1,6 @@
 # 从 Tool 理解天气和工单
 
-运行 `node design/agentic-ui/examples/capability-walkthrough.ts` 验证下面的路径。完整代码见[离线示例](examples/capability-walkthrough.ts)。
+在仓库根目录运行 `node --test test/capability-walkthrough.test.ts` 验证下面的路径。[端到端用例](../../test/capability-walkthrough.test.ts)使用固定天气数据和内存工单，在本机临时端口模拟浏览器连接，无需模型或外部服务，`npm test` 也会执行它。三段用例分别覆盖天气查询与卡片、直接入口的建议与保存、待办入口的分诊确认。
 
 | 概念 | 天气 | 工单 |
 |---|---|---|
@@ -51,5 +51,7 @@ const task = await driver.openNext()
 ```
 
 直接打开用工单号定位，用户可以保存备注。待办入口由 TaskDriver 传入服务端签发的入口引用，增加分诊权限。若同时给出工单号，业务端核对二者是否指向同一对象。
+
+用例在直接入口通过 `mount.register()` 注册[工单适配器](../../capabilities/tickets/form.client.ts)，再用 `capture(contextRef)` 把当前输入关联到消息。`form_get_values` 读到「待核实」，`form_propose` 建议改为「请核对抬头」。采用建议只更新表单，保存后从待办入口打开同一张工单才能读到这条新备注。
 
 [工单组件](../../capabilities/tickets/client.tsx)按 `form.actions` 显示按钮，只把当前动作允许的字段提交给工作区。Agent 可建议 `note`，分诊结果由用户选择。保存备注不办结任务。提交分诊会得到摘要和一次性句柄，在确认后由[业务端](../../workspace/mock-tickets.ts)判断是否办结。

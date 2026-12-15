@@ -20,7 +20,7 @@
 1. [三模块设计与 UML](modules.md) 描述依赖方向、两类会话和表单授权。
 2. [运行与协议](../../README.md) 包含 v4 线协议、顺序图、开发页和 DSH 配置。
 3. [能力示例](capability-examples.md) 对照天气与工单，展示直接访问和待办访问如何复用同一 Form。
-4. [可运行示例](examples/capability-walkthrough.ts) 离线演示模型读取、人工采用与表单提交。
+4. [端到端用例](../../test/capability-walkthrough.test.ts) 离线验证天气查询、读取表单、采用建议、保存备注和分诊确认。第三方插件示例见[工单回访应用](../../examples/dsh-tickets/)。
 5. [通用 OpenUI 渲染设计](openui-rendering.md) 说明 Tool 声明如何决定会话内卡片、重查与受控行入口。
 6. [通用 OpenUI 渲染实施计划](openui-rendering-plan.md) 记录版本、测试和双宿主验收结果。
 
@@ -38,6 +38,6 @@
 
 以下文档保留当时的取舍和历史接口，现行接口以三模块设计和源代码为准。
 
-- [早期业务能力方案](capability-plan.md) 和独立的 [BusinessPort 实验](examples/business-port.ts)
+- [早期业务能力方案](capability-plan.md) 记录了 `BusinessPort` 实验。当前入口权限和确认规则见[工单测试](../../test/mock-tickets.test.ts)与[工作流测试](../../test/workflow.test.ts)。
 - [旧版插件架构](plugin-architecture.md)、[旧版顺序图](sequence.md)
 - [架构评审](architecture-review.md)、[早期修改计划](v0.2-plan.md)

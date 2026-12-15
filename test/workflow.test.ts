@@ -173,6 +173,28 @@ test('宿主按动作收窄权限，确认前撤权同样生效', async t => {
   assert.equal((await a.domain.tasks.detail(first)).state, 'pending')
 })
 
+test('业务端收回备注编辑权后旧确认失效，待办仍可单独提交分诊结论', async t => {
+  const { task, domain } = app(t)
+  const { ws } = await task()
+  const id = await confirmable(ws)
+  const read = domain.tickets.read
+  domain.tickets.read = async (...args) => {
+    const { data, binding } = await read(...args)
+    const offers = binding.offers.filter(offer => offer.actionId === 'triage')
+      .map(offer => ({ ...offer, writable: ['decision'] }))
+    return { data, binding: { ...binding, offers } }
+  }
+  await assert.rejects(ws.confirm(id), { code: CODES.staleWorkspace })
+  assert.equal((await domain.tasks.detail(first)).state, 'pending')
+  assert.deepEqual((await form(ws)).writable, ['decision'])
+  const request = { ...await stamp(ws), ...triage, submissionId: 'retry-note' }
+  await assert.rejects(ws.submit(request), { code: CODES.badMaterial })
+  const pending = await ws.submit({ ...request, fields: { decision: 'accepted' }, submissionId: 'decision-only' })
+  assert.equal(pending.state, 'pending')
+  assert.equal((await ws.confirm(pending.confirmationId)).state, 'committed')
+  assert.deepEqual((await ws.current())?.target.params.notes, [])
+})
+
 test('有草稿时不能用另一工单替换，显式放弃后才可切换', async t => {
   const { agent, ws } = await legacyApp(t).direct()
   const original = await stamp(ws)

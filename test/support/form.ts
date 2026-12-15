@@ -3,7 +3,8 @@ import type { TestContext } from 'node:test'
 import { createRuntime, type Runtime } from '../../src/index.ts'
 import { defineTool } from '../../src/application.ts'
 import { createTestHostPort, type TestHostPortOptions } from '../../src/testing/host.ts'
-import { createFormSessionClient, type FormSessionClient } from '../../src/form/browser.ts'
+import type { FormSessionClient } from '../../src/form/browser.ts'
+import { connectFormClient } from '../../src/testing/form.ts'
 import {
   applyPatch, assertChangesAllowed, assertSchemaAllowed, cloneJson, descriptorFor, diffPaths,
   FormChangeError, normalizeFormChanges, validateExpected, watchedPaths,
@@ -15,8 +16,6 @@ import type {
 } from '../../src/form/types.ts'
 import { validateFieldList, type FieldSpec } from '../../src/registry.ts'
 import { integer, nullable, object, oneOf, string, strings, type Schema } from '../../src/schema.ts'
-import { PROTOCOL_VERSION } from '../../src/protocol.ts'
-import { readSseEvent } from './hello.ts'
 import { createDemoDomain } from '../../workspace/compose.ts'
 import { mountTasks } from '../../workspace/tasks.ts'
 import {
@@ -270,37 +269,7 @@ export async function connectBrowserForm(input: {
   adapter: AgenticFormAdapter
   close: () => Promise<void>
 }> {
-  const client = createFormSessionClient(input.sessionId, { prefix: input.url + '/agentic' })
-  const controller = new AbortController()
-  const response = await fetch(
-    input.url + '/agentic/events?sessionId=' + encodeURIComponent(input.sessionId) +
-    '&connectionId=' + encodeURIComponent(client.connectionId) +
-    '&protocol=' + PROTOCOL_VERSION,
-    { signal: controller.signal },
-  )
-  assert.equal(response.status, 200)
-  const reader = response.body!.getReader()
-  const buffer = { buffer: '' }
-  let closed = false
-  const pump = (async () => {
-    try {
-      for (;;) {
-        const event = await readSseEvent(reader, buffer)
-        if (client.receive(event)) continue
-        client.observe(event)
-      }
-    } catch {
-      // 连接关闭时 reader 会拒绝。
-    }
-  })()
-  const close = async () => {
-    if (closed) return
-    closed = true
-    client.dispose()
-    controller.abort()
-    await reader.cancel().catch(() => undefined)
-    await pump.catch(() => undefined)
-  }
+  const { client, close } = await connectFormClient(input.url, input.sessionId)
   input.t.after(close)
 
   client.observe(input.initialEvent)

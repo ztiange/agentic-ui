@@ -1,8 +1,8 @@
 # Agentic UI 业务能力与可选任务驱动
 
-> 历史设计，保留原有示例供对照。当前实现请阅读[三模块设计](modules.md)和[v4 运行说明](../../README.md)。
+> 历史设计，保留原有接口设想供对照。当前实现请阅读[三模块设计](modules.md)和[v4 运行说明](../../README.md)。
 
-2026-12-13 · 设计提案 · [当前 v3 协议](../../README.md) · [独立样例](examples/)
+2026-12-13 · 设计提案 · [当前端到端用例](../../test/capability-walkthrough.test.ts)
 
 **会话可以包含多次独立交互。每次交互可以使用一项业务能力，只有从待办进入时才需要任务驱动。** 插件声明可以提供什么，业务服务决定本次允许做什么，用户决定是否提交。任务驱动负责组织待办、办理人和进度。
 
@@ -79,7 +79,7 @@ classDiagram
 
 ## 3. 业务端只需支持本次交互
 
-只读页面沿用已有 `defineView.resolve` 即可，本地筛选表单也无需业务服务。对需要读取和办理的业务，宿主按已认证身份和已校验目标取得一个 [BusinessPort](examples/business-port.ts)。它的作用域固定在服务端，用户输入和模型参数不能改变办理身份或切换入口。
+只读页面沿用已有 `defineView.resolve` 即可，本地筛选表单也无需业务服务。对需要读取和办理的业务，宿主按已认证身份和已校验目标取得一个 `BusinessPort`。它的作用域固定在服务端，用户输入和模型参数不能改变办理身份或切换入口。
 
 ```ts
 interface BusinessPort {
@@ -116,38 +116,11 @@ type Submission = {
 
 上表是示例授权。实际范围由业务端每次返回。即便两个入口显示同一对象，也不能合并两份权限。任务过期后，旧分诊交互立即停止办理，不能自动改走直接入口。重新打开工单须按直接入口独立授权。
 
-### 可运行的设计样例
+### 当前实现与验证
 
-```ts
-// 普通路径只需要这个模块
-import { mockTicket } from './examples/business-port.ts'
+早期独立的 `BusinessPort` 和任务服务原型已移除。当前[任务驱动](../../src/task-driver.ts)通过 `list`、`detail` 取得待办和入口引用。[工单服务](../../workspace/mock-tickets.ts)负责读写同一份业务数据，直接入口可保存备注，待办入口还可提交分诊。同一提交编号和相同材料的重试返回原回执。
 
-const direct = mockTicket()
-const snapshot = await direct.read()
-// 仅在用户点击保存时调用
-async function save() {
-  if (!direct.execute) throw new Error('read-only')
-  return direct.execute({
-    action: 'addNote', input: { note: '已检查网络' },
-    expectedRevision: snapshot.revision
-  })
-}
-```
-
-可选任务层保留 [TaskService](examples/task-service.ts) 的三个方法。`list` 用于发现待办，`detail` 提供本次任务的事实和可用动作，`execute` 在办理时核对任务。`triageDriver` 将后两项适配为同一个 `BusinessPort`，并在服务端补入由可信绑定取得的任务标识。普通路径不会调用这些方法。
-
-```ts
-// 仅在安装任务扩展时使用
-import { mockTickets } from './examples/mock-tickets.ts'
-import { triageDriver } from './examples/task-service.ts'
-
-const { service } = mockTickets()
-const [selected] = await service.list()  // 样例只有一项，实际由用户选择
-const work = triageDriver(service, selected.id)
-const snapshot = await work.read()     // 交给同一个 TicketView
-```
-
-在仓库根目录运行 `node --test design/agentic-ui/examples/*.test.ts`。两个 mock 使用相同的示例工单号，各自保存内存数据，用于检验接口与权限隔离。它们没有共享数据库、真实鉴权或工作台界面。[交互测试](examples/business-port.test.ts)用一个普通函数模拟视图映射，[分诊测试](examples/mock-tickets.test.ts)覆盖确认、字段权限变化与过期拒绝。
+在仓库根目录运行 `node --test test/capability-walkthrough.test.ts` 验证两种入口如何复用同一张表单。运行 `node --test test/mock-tickets.test.ts test/workflow.test.ts` 验证[入口授权、版本和确认时效](../../test/mock-tickets.test.ts)以及[确认前撤权和材料校验](../../test/workflow.test.ts)。
 
 ## 4. 从一句话到确定性 UI
 
@@ -206,7 +179,7 @@ sequenceDiagram
 
 ## 5. 实施与验收
 
-这里区分设计目标与现有 v3。当前 [createAgenticUI](../../src/runtime.ts) 只支持无草稿的页面视图。[createAgenticHost](../../src/host.ts) 增加了对象和任务入口、提案与确认，现有 [confirm](../../src/workflow/confirmations.ts) 要求绑定任务。**直接办理已在独立 mock 验证，正式宿主尚未支持。**
+下表记录从 v3 迁移时的验收目标。当前 [createRuntime](../../src/runtime.ts) 已支持直接办理和待办入口。[工作区](../../src/runtime/workspace.ts)负责提交与确认，[工单端到端测试](../../test/tickets.e2e.test.ts)覆盖无任务驱动时的直接办理。
 
 | 顺序 | 交付内容 | 验收重点 |
 | --- | --- | --- |
@@ -215,6 +188,6 @@ sequenceDiagram
 | 03　工作区与 DSH | 在开发页和原生会话中使用同一工单组件 | 文本回答不抢焦点。切换天气后可返回原草稿。另一个会话看不到原材料和摘要 |
 | 04　叠加任务驱动 | 接入待办列表、任务到能力的映射、任务校验与刷新 | 同一组件办理分诊。撤权和任务过期不能绕行。移除任务扩展后步骤 02、03 继续通过 |
 
-迁移时保留 v3 的任务绑定校验，另行定义交互的创建、过期和提交。避免通过允许空 `taskId` 放宽旧确认接口。浏览器协议增加交互标识、版本、动作和字段信息时同步升级握手与测试。现有 [Tickets 夹具](../../test/fixtures/tickets/)继续做 v3 回归。
+原迁移计划要求保留 v3 的任务绑定校验，另行定义交互的创建、过期和提交。避免通过允许空 `taskId` 放宽旧确认接口。浏览器协议增加交互标识、版本、动作和字段信息时同步升级握手与测试。
 
-**DSL 规划**　沿用 [TypeScript 视图 DSL](../../src/dsl.ts)。先以普通代码实现同一能力的两种进入方式，再提取可复用的能力标识、View、Form、动作和代填字段声明。任务类型匹配与待办规则只属于可选扩展。
+**能力声明**　当前[工单能力](../../capabilities/tickets/capability.ts)通过 [TypeScript 应用接口](../../src/application.ts)声明工具、表单、动作和可建议字段。任务类型匹配与待办规则由可选的任务驱动处理。

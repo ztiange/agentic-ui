@@ -17,7 +17,7 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "test": "node --test 'test/*.test.ts' 'design/agentic-ui/examples/*.test.ts'",
+    "test": "node --test 'test/*.test.ts'",
     "test:openui": "node --test 'test/openui*.test.ts' test/queue-open.test.ts test/model-card.test.ts test/dsh-answer.test.ts test/dsh-entry.test.ts test/catalog.test.ts",
     "demo:openui": "node --test --test-reporter=spec --test-name-pattern='OpenUI 工单演示' test/openui-plugin.test.ts",
     "build": "node workspace/build.ts",

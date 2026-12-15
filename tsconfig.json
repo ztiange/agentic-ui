@@ -24,8 +24,7 @@
     "workspace/*.ts",
     "workspace/render/**/*.mjs",
     "workspace/render/**/*.ts",
-    "test/**/*.ts",
-    "design/agentic-ui/examples/*.ts"
+    "test/**/*.ts"
   ],
   // dsh 子工程自带 tsconfig.client.json / tsconfig.dsh.json，依赖 @deepseek-ai 类型，不归根配置
   "exclude": ["node_modules", "workspace/dsh"]

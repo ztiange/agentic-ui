@@ -31,21 +31,4 @@ export function withTimeout<T>(promise: Promise<T>, ms: number, message: string)
   })
 }
 
-/**
- * 从 SSE 流里读一条 `data:` 事件（注释行与心跳跳过）。
- */
-export async function readSseEvent(reader: ReadableStreamDefaultReader<Uint8Array>, state: { buffer: string }): Promise<Record<string, any>> {
-  const decoder = new TextDecoder()
-  for (;;) {
-    const index = state.buffer.indexOf('\n\n')
-    if (index >= 0) {
-      const chunk = state.buffer.slice(0, index)
-      state.buffer = state.buffer.slice(index + 2)
-      if (chunk.startsWith('data: ')) return JSON.parse(chunk.slice(6))
-      continue
-    }
-    const { done, value } = await reader.read()
-    if (done) throw new Error('SSE 连接提前结束')
-    state.buffer += decoder.decode(value, { stream: true })
-  }
-}
+export { readSseEvent } from '../../src/testing/form.ts'
