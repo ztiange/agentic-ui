@@ -18,12 +18,13 @@ npm run demo
 
 打开[开发页](http://127.0.0.1:7802/ui/)。开发页以按钮模拟模型选择工具，实际使用相同的能力、运行时和 HTTP 协议。可按以下顺序验证。
 
-1. 点击「查看工单 T-1001」，填写并保存备注。直接打开只有保存备注权限。
-2. 点击待办「发票抬头需要修改」。同一张表单显示刚才的备注，多出分诊动作。填写新内容并点击「保存草稿」，切换到第二项再回来，检查会话 ID 和草稿。
-3. 在工单中查询天气，点击「返回表单」。运行 `ticket_open`，把 `draft` 设为 `{"note":"请核对新抬头"}`。建议可以采用或忽略，采用后仍需人工提交。
-4. 点击「依次办理」，保存备注后留在当前待办。选择分诊结果、提交并确认，业务端认定办结后才会转到下一条。
+1. 点击「查看工单 T-1001」，填写备注并点击「保存备注」。直接打开只有保存备注权限。
+2. 点击待办「发票抬头需要修改」。同一张表单保留刚才的备注，并展示分诊动作。填写「待核实」并选择「退回」，无需先保存草稿。
+3. 点击「发送消息并捕获表单」，在工具下拉选择 `form_propose`，把 `changes` 设为 `{"note":"请核对新抬头"}` 并运行。建议会展示原值、当前值和建议值；采用只更新备注，保留未提交的分诊选择，忽略不改字段。也可先点「引用当前表单」再模拟下一轮，由消息进入时读取当时值。
+4. 在工单中查询天气，点击「返回表单」后检查输入仍在；需要时点「引用当前表单」把当前快照带入下一条消息。
+5. 点击「依次办理」，保存备注后留在当前待办。选择分诊结果、提交并确认，业务端认定办结后才会转到下一条。
 
-已保存的草稿在会话内恢复。尚未点击「保存草稿」的输入只在本地编辑。开发页刷新后创建新的漫游会话。演示工单与会话索引保存在内存，服务重启后重置。
+迁移后的表单由组件直接管理当前输入，采用或忽略建议不会重建编辑器。保存备注只写入备注，分诊仍需单独提交并确认。主题会话恢复时先核对业务版本；迁移表单不恢复旧草稿。开发页刷新后创建新的漫游会话。演示工单与会话索引保存在内存，服务重启后重置。
 
 交互视图会同时展示工单 OpenUI 查询、天气预报和行情快照。改卡片筛选只调用当前业务 Resolver，点击工单行才通过 `ticket_open` 打开左侧 Form。展开工具过程不会复制卡片，仅文字会话保留原生回答。
 
@@ -109,11 +110,14 @@ sequenceDiagram
   R-->>A: toAgent(data) 和派发状态
   R-->>W: navigate 与可展示数据
   W-->>R: 挂载回执
-  opt 助手建议
-    A->>R: 提议填写 note
-    R-->>W: proposal
+  opt 助手建议（迁移表单）
+    A->>R: form_get_values / form_propose(changes)
+    R-->>W: 定向 read / validate
+    W-->>R: 当前授权值与校验结果
+    R-->>W: proposal（原值、当前值、建议值）
     U->>W: 采用或忽略
-    W->>R: settle
+    W->>R: forms/apply 或 forms/dismiss
+    R-->>W: applied / unchanged / conflict / stale / rejected
   end
   U->>W: 选择动作并提交
   W->>R: submit
@@ -135,19 +139,23 @@ sequenceDiagram
 
 ## HTTP 协议 v4
 
-默认前缀为 `/agentic`，由[协议常量](src/protocol.ts)和[HTTP 适配器](src/runtime/transport.ts)定义。可通过 `x-agentic-protocol: 4` 或 `?protocol=4` 声明版本，版本不匹配返回 409。除握手外，GET 查询串或 POST JSON 必须携带 `sessionId`。宿主先做 HTTP 认证并检查会话归属。
+默认前缀为 `/agentic`，由[协议常量](src/protocol.ts)和[HTTP 适配器](src/runtime/transport.ts)定义。可通过 `x-agentic-protocol: 4` 或 `?protocol=4` 声明版本，版本不匹配返回 409。除握手外，GET 查询串或 POST JSON 必须携带 `sessionId`。宿主先做 HTTP 认证并检查会话归属。支持表单协作的宿主在 `/status` 返回 `capabilities.formEditing: 1`；迁移表单走 `/forms/*`，未迁移表单继续使用旧路由。
 
 | 方法和路径 | 用途 |
 |---|---|
-| GET `/status`、`/surfaces` | 握手、列出授权界面 |
+| GET `/status`、`/surfaces` | 握手（含可选 `formEditing` 能力）、列出授权界面 |
 | GET `/events`、`/workspace` | 先订阅 SSE，再取当前快照和待发引用，重连时不用重放旧命令 |
 | POST `/navigate/ack` | 传 `commandId`、`status`，同会话同结果可重复回报 |
 | POST `/openui/open` | 以 Tool 业务参数和本轮 `callId` 读取同一份授权展示快照 |
 | POST `/openui/query` | 对已声明筛选字段重查同一 Tool，拒绝跨工具、非法选项与未声明字段 |
 | POST `/openui/row` | 只接受快照中的行标识和已声明入口，按目标 Tool 权限打开工作区 |
 | POST `/selection` | 传 `surface` 和 `items`。待发引用随下一轮提示消费，空列表清除 |
-| POST `/edit`、`/discard` | 携带 `generation` 和 `draftVersion`，保存草稿时加 `fields` |
-| POST `/proposals/settle` | 传 `proposalId` 和 `outcome`，取值 `accepted` 或 `dismissed` |
+| POST `/forms/bind`、`/forms/unbind` | 绑定当前表单实例与页面连接，或释放绑定 |
+| POST `/forms/capture`、`/forms/reference` | 捕获发送时快照（可带 `contextRef`），或登记仅供下一条消息使用的一次性显式引用 |
+| POST `/forms/response` | 浏览器按 `requestId` 回传定向读取、校验或采用结果 |
+| POST `/forms/apply`、`/forms/dismiss` | 采用已确认建议或忽略建议；采用按 `requestId` 幂等并保留无关输入 |
+| POST `/edit`、`/discard` | 旧路径：未迁移表单携带 `generation` 和 `draftVersion`，保存草稿时加 `fields` |
+| POST `/proposals/settle` | 旧路径：未迁移表单传 `proposalId` 和 `outcome`，取值 `accepted` 或 `dismissed` |
 | POST `/submit` | 传双版本、`actionId`、`fields`、`submissionId`。结果为 committed、pending、conflict 或 rejected |
 | POST `/confirm` | 传 `confirmationId`。业务凭据由服务端保管，编辑、换页、过期和撤权会使原确认失效 |
 | POST `/back` | 从预览返回主表单 |
@@ -173,6 +181,7 @@ npm run demo:dsh
 
 - [服务端](workspace/dsh/index.js)在 DSH 完成认证后为当前演示操作员登记会话。普通 DSH 会话保留原工具。文字模式只安装查询工具。图形模式可在对话中要求「依次处理当前待办」，由宿主导航工具 `open_pending_tasks` 唤起首项。
 - [客户端](workspace/dsh/src/client/index.tsx)左侧展示工作区，右侧保留 DSH 原生会话。调试布局中点击待办会同时切换两侧，点击「A · 交互视图」可回到漫游会话。
+- 迁移后的工单表单提供「引用当前表单」。DSH 0.2.0-rc.2 的原生发送没有入队前异步读取钩子，普通消息不会自动附带表单快照；点击后，下一条进入模型步骤的用户消息会读取当时的授权值。普通消息、取消和中断都会清理引用，模型通过 `form_get_values` 主动重读，并用 `form_propose` 提交建议。
 - 模型使用 DSH 保存的默认 `DEEPSEEK_API_KEY`。DSH 插件不读取或保存密钥。调用模型会消耗该账号额度。
 - 当前示例是单操作员内存环境。会话上下文、应用与会话的技能名会进入提示词，工具按白名单注册。生产宿主需落实账户和工作区隔离、会话索引持久化、真实技能加载及业务授权。DSH 自有历史由 DSH 管理。
 

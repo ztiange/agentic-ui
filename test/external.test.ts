@@ -9,9 +9,75 @@ import { runInNewContext } from 'node:vm'
 import { generateRegistry } from '../workspace/build.ts'
 import { loadApplications } from '../workspace/catalog.ts'
 import { createRendererRegistry } from '../workspace/dsh/src/client/registry.ts'
+import { describeTool } from '../src/runtime/catalog.ts'
 
 const require = createRequire(import.meta.url)
 const root = fileURLToPath(new URL('../', import.meta.url))
+
+test('外部回访适配器读取、校验、局部采用与幂等重试不依赖业务动作', async () => {
+  const module = await import(pathToFileURL(join(root, 'examples/dsh-tickets/src/form.ts')).href) as any
+  assert.deepEqual(module.FOLLOWUP_DESCRIPTOR, {
+    id: 'followup.detail',
+    title: '工单回访',
+    schema: {
+      type: 'object',
+      properties: { note: { type: 'string', title: '回访备注', maxLength: 500 } },
+      additionalProperties: false,
+    },
+    readable: ['/note'],
+    suggestible: ['/note'],
+    dependencies: { '/note': [] },
+  })
+  let value = '待确认'
+  let binding = 'followup-binding-1'
+  const notifications: Array<{ paths: string[], source: string }> = []
+  const adapter = module.createFollowupFormAdapter({
+    getValue: () => value,
+    setValue: (next: string) => { value = next },
+    bindingId: () => binding,
+    notify: (paths: string[], source: string) => notifications.push({ paths, source }),
+  })
+  assert.deepEqual(await adapter.getValues(), { note: '待确认' })
+  assert.equal((await adapter.validate({ note: '已收到' })).valid, true)
+  assert.equal((await adapter.validate({ decision: 'accepted' })).valid, false)
+  assert.equal((await adapter.validate({ note: 'x'.repeat(501) })).valid, false)
+  assert.equal((await adapter.validate([{ op: 'remove', path: '/note' }])).valid, false)
+  assert.deepEqual(await adapter.describe(), module.FOLLOWUP_DESCRIPTOR)
+
+  const request = {
+    bindingId: binding,
+    requestId: 'followup-apply-1',
+    changes: { note: '已收到电子发票' },
+    expected: [{ path: '/note', exists: true, value: '待确认' }],
+  }
+  assert.deepEqual(await adapter.applyChanges(request), { state: 'applied', paths: ['/note'] })
+  assert.equal(value, '已收到电子发票')
+  assert.deepEqual(notifications, [{ paths: ['/note'], source: 'proposal' }])
+
+  value = '采用后继续手动修改'
+  assert.deepEqual(await adapter.applyChanges(request), { state: 'applied', paths: ['/note'] })
+  assert.equal(value, '采用后继续手动修改')
+  assert.equal(notifications.length, 1)
+  const different = await adapter.applyChanges({ ...request, changes: { note: '不同内容' } })
+  assert.equal(different.state, 'rejected')
+  assert.equal((await adapter.applyChanges({ ...request, bindingId: 'other' })).state, 'stale')
+
+  const conflict = await adapter.applyChanges({
+    bindingId: binding,
+    requestId: 'followup-apply-2',
+    changes: { note: '建议内容' },
+    expected: [{ path: '/note', exists: true, value: '已收到电子发票' }],
+  })
+  assert.deepEqual(conflict, { state: 'conflict', paths: ['/note'] })
+  assert.equal(value, '采用后继续手动修改')
+  const unchanged = await adapter.applyChanges({
+    bindingId: binding,
+    requestId: 'followup-apply-3',
+    changes: { note: '采用后继续手动修改' },
+    expected: [{ path: '/note', exists: true, value: '旧值' }],
+  })
+  assert.deepEqual(unchanged, { state: 'unchanged' })
+})
 
 test('独立应用编译后可由清单及 DSH 两端加载，无需修改内置能力', async t => {
   // 临时 SDK 使用本次源码和根工程的开发依赖，不依赖已安装的示例或 dist。
@@ -39,6 +105,11 @@ test('独立应用编译后可由清单及 DSH 两端加载，无需修改内置
   const { applications, groups } = await generateRegistry(workspace)
   assert.equal(applications[0].id, 'aftercare')
   assert.equal(applications[0].capabilities[0].tools[0].id, 'followup_open')
+  const followup = applications[0].capabilities[0].tools[0]
+  assert.deepEqual(followup.surface?.kind === 'form' ? followup.surface.readable : undefined, ['/note'])
+  assert.deepEqual(followup.surface?.kind === 'form' ? followup.surface.suggestible : undefined, ['/note'])
+  assert.deepEqual(followup.surface?.kind === 'form' ? followup.surface.dependencies : undefined, { '/note': [] })
+  assert.equal(Object.hasOwn(describeTool(followup).parameters.properties, 'draft'), false)
   assert.equal(groups.followup[0].id, 'followup.editor')
 
   const installed = createRequire(new URL('package.json', workspace))
@@ -52,6 +123,7 @@ test('独立应用编译后可由清单及 DSH 两端加载，无需修改内置
   assert.equal(registered, 'aftercare')
   const script = await readFile(installed.resolve(pkg + '/client'), 'utf8')
   assert.doesNotMatch(script, /followup_open|src\/application\.ts/)
+  assert.match(script, /applyChanges/)
   const registry = createRendererRegistry([])
   let updates = 0
   const unsubscribe = registry.subscribe(() => { updates++ })

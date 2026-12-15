@@ -135,6 +135,17 @@ function SessionPanel(props: WorkspaceProps & {
   const selection = useSelectionMirror()
   const [log, setLog] = useState<string[]>([])
   const navigate = navigation?.sessionId === sessionId ? navigation : null
+  const formEventRef = useRef<{ sessionId: string, event: any } | null>(null)
+  if (navigate === null || sessionId === null) {
+    formEventRef.current = null
+  } else if (!navigate.preview) {
+    formEventRef.current = navigate.form?.editing?.supported && navigate.form.instanceId
+      ? { sessionId, event: navigate }
+      : null
+  }
+  const retainedForm = mode === 'visual' && sessionId !== null && formEventRef.current?.sessionId === sessionId
+    ? formEventRef.current.event
+    : null
 
   const addLog = useCallback((line: string) => {
     if (!layout.showDiagnostics) return
@@ -189,7 +200,7 @@ function SessionPanel(props: WorkspaceProps & {
       render: setNavigate, focus: setSessionId, tasks: setTasks, error: addLog,
     })
     connection.current = workspace
-    const source = new EventSource(`${API}/events?protocol=${VERSION}&sessionId=${encodeURIComponent(sessionId)}`)
+    const source = new EventSource(`${API}/events?protocol=${VERSION}&sessionId=${encodeURIComponent(sessionId)}&connectionId=${encodeURIComponent(workspace.connectionId)}`)
     source.onopen = () => {
       if (!active) return
       addLog('事件流已连（SSE）')
@@ -240,18 +251,38 @@ function SessionPanel(props: WorkspaceProps & {
   const renderFactory = props.renderFactorySlot
   const sessionReady = Provider !== undefined && renderFactory !== undefined && reference !== null
   /** 「界面选中」的壳侧上下文：面声明随 navigate 下发，已加入条目来自面板镜像。 */
-  const viewContext: SelectionContext | undefined =
-    navigate === null
+  const contextFor = (event: any): SelectionContext | undefined =>
+    event === null
       ? undefined
       : {
-          surfaceSpec: navigate.surfaceSpec ?? null,
+          surfaceSpec: event.surfaceSpec ?? null,
           selected:
-            selection.sessionId === navigate.sessionId && selection.surface === navigate.surface
+            selection.sessionId === event.sessionId && selection.surface === event.surface
               ? selection.items
               : [],
           saveSelection: (items) =>
-            saveSelection(String(navigate.sessionId ?? ''), String(navigate.surface ?? ''), items),
+            saveSelection(String(event.sessionId ?? ''), String(event.surface ?? ''), items),
+          formMount: connection.current?.formMountFor(event),
         }
+  const viewContext = contextFor(navigate)
+  const formContext = contextFor(retainedForm)
+  const viewKey = navigate === null
+    ? ''
+    : navigate.form?.editing?.supported && navigate.form.instanceId
+      ? [sessionId, 'form', navigate.surface, navigate.form.instanceId].join(':')
+      : [sessionId, navigate.surface, navigate.preview ? 'preview' : navigate.commandId ? 'command:' + navigate.commandId : 'view'].join(':')
+  const mainEvent = navigate !== null && !navigate.preview ? navigate : null
+  const previewEvent = navigate?.preview ? navigate : null
+
+  async function referenceCurrentForm() {
+    try {
+      const result = await connection.current?.referenceForm()
+      if (result?.armed) setSessionNote('已引用当前表单，下一条消息进入模型步骤时会读取当时的表单快照。')
+      else setSessionNote('当前没有可引用的已绑定表单。')
+    } catch (error) {
+      setSessionNote(`引用当前表单失败：${messageOf(error)}`)
+    }
+  }
 
   return (
     <div
@@ -289,17 +320,39 @@ function SessionPanel(props: WorkspaceProps & {
             : taskNav.tasks.length > 0 && <button onClick={() => connection.current?.choose({ next: true })}>依次办理</button>}
         </div>}
         {navigate?.preview && <button onClick={() => connection.current?.back()}>返回表单</button>}
+        {mode === 'visual' && navigate?.form?.editing?.supported && navigate.form.editing.ready && (
+          <button type="button" onClick={() => void referenceCurrentForm()}>引用当前表单</button>
+        )}
         {mode === 'text' ? (
           <div className="hw-idle"><strong>文字会话</strong><span>此会话仅提供已启用的文字查询工具，结果显示在右侧对话中。</span></div>
-        ) : navigate === null ? (
+        ) : navigate === null && retainedForm === null ? (
           <div className="hw-idle">
             <strong>等助手把界面转过来</strong>
             <span>在右侧会话提问，工具返回的视图会显示在这里。</span>
           </div>
         ) : (
-          <ViewBoundary key={navigate.commandId} event={navigate}>
-            <MountedView event={navigate} context={viewContext} />
-          </ViewBoundary>
+          <>
+            {retainedForm !== null && (
+              <div style={{ display: previewEvent ? 'none' : 'contents' }}>
+                <ViewBoundary
+                  key={[sessionId, 'form', retainedForm.surface, retainedForm.form?.instanceId].join(':')}
+                  event={retainedForm}
+                >
+                  <MountedView event={retainedForm} context={formContext} />
+                </ViewBoundary>
+              </div>
+            )}
+            {mainEvent !== null && retainedForm === null && (
+              <ViewBoundary key={viewKey} event={mainEvent}>
+                <MountedView event={mainEvent} context={viewContext} />
+              </ViewBoundary>
+            )}
+            {previewEvent !== null && (
+              <ViewBoundary key={viewKey} event={previewEvent}>
+                <MountedView event={previewEvent} context={viewContext} />
+              </ViewBoundary>
+            )}
+          </>
         )}
 
         {(layout.showSelectionHint || (layout.showStandaloneLink && sessionId && supportsStandalone(navigate))) && (

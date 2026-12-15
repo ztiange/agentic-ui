@@ -1,23 +1,26 @@
 /** 浏览器入口。只依赖 React 与可在两端运行的契约。 */
-import { createElement, type ComponentType, type ReactElement } from 'react'
+import { createElement, Fragment, type ComponentType, type ReactElement } from 'react'
 import { PROTOCOL_VERSION } from './protocol.ts'
 import type { Schema } from './schema.ts'
+import type { FormState, FormMountContext } from './form/types.ts'
+import { FormProposalPanel } from './client/form-editing.ts'
 export { string, strings, integer, decimal, nullable, oneOf, boolean, object, rows, type Infer } from './schema.ts'
-
-export type FormState = {
-  canDiscard: boolean
-  generation: number
-  draftVersion: number
-  draft: Record<string, unknown>
-  proposal?: { proposalId: string, payload: Record<string, unknown> }
-  writable: string[]
-  actions: Array<{ actionId: string, label: string, writable: readonly string[], requiresConfirmation?: boolean }>
-}
+export type {
+  AgenticFormAdapter, ApplyRequest, ApplyResult, ExpectedValue, FormChanges, FormDescriptor,
+  FormEditingState, FormEvent, FormMountContext, FormProposalView, FormRegistration, FormState,
+  JSONObject, JSONValue, PatchOp, Path, ProposalItem, ProposalResult, ValidationResult,
+} from './form/types.ts'
+export { FORM_EDITING_VERSION, FORM_TOOLS } from './form/types.ts'
+export {
+  createApplyRequestIds, createFormSessionClient, formRequest,
+  type ApplyRequestIds, type FormCaptureResult, type FormSessionClient,
+} from './form/browser.ts'
 
 export interface ViewContext {
   surfaceSpec?: { selection?: { noun?: string, max?: number } | null } | null
   selected?: { id: string, label: string }[]
   saveSelection?: (items: { id: string, label: string }[]) => Promise<void>
+  formMount?: FormMountContext
 }
 
 export async function workspaceRequest(path: string, sessionId: string, body?: Record<string, unknown>) {
@@ -72,13 +75,28 @@ export function defineRenderer<T extends Record<string, unknown>>(options: {
   component: ComponentType<RendererProps<NoInfer<T>>>
 }): Renderer {
   if (!options.id.trim() || !options.component) throw new TypeError('视图需要 ID 和组件')
+  const Component = options.component
+  function RendererShell(props: RendererProps<NoInfer<T>>) {
+    return createElement(Fragment, null,
+      createElement(Component, props),
+      props.formMount && props.form?.editing?.supported
+        ? createElement(FormProposalPanel, {
+            sessionId: props.sessionId, form: props.form, formMount: props.formMount,
+          })
+        : null,
+    )
+  }
   return {
     id: options.id,
     examples: options.examples ?? [],
     schema: options.schema,
     render({ target, surface, sessionId, form }, context) {
       const data = options.schema.parse(target.params)
-      return createElement(options.component, { data, form, surface, sessionId, surfaceSpec: context?.surfaceSpec, selected: context?.selected, saveSelection: context?.saveSelection })
+      return createElement(RendererShell, {
+        data, form, surface, sessionId,
+        surfaceSpec: context?.surfaceSpec, selected: context?.selected,
+        saveSelection: context?.saveSelection, formMount: context?.formMount,
+      })
     },
   }
 }

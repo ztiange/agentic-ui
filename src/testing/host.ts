@@ -9,7 +9,7 @@
  * 不属于 `HostPort`；宿主适配器（DSH 之类）不会提供它们。
  */
 import http from 'node:http'
-import type { SessionPort } from '../ports.ts'
+import type { PromptContext, SessionPort } from '../ports.ts'
 
 /**
  * 内存 KV：满足 `KV` 端口，语义与持久存储一致（按 key 存整条记录）。
@@ -49,7 +49,12 @@ export function createTestHostPort(options: TestHostPortOptions = {}) {
   const sessionPrefix = options.sessionPrefix ?? 's-'
   const sessions: Map<string, { id: string, title: string, workspace: string, createdAt: string }> = new Map()
   const tools: Map<string, { name: string, description: string, parameters: Record<string, unknown>, execute: (args: Record<string, unknown>, exec: unknown) => Promise<unknown> }> = new Map()
-  const promptSections: { name: string, order: number, text: (context: { sessionId: string | null }) => string }[] = []
+  const promptSections: {
+    name: string
+    order: number
+    prepare?: (context: PromptContext) => void | Promise<void>
+    text: (context: PromptContext) => string
+  }[] = []
   const routes: Map<string, (req: any, res: any) => Promise<void>> = new Map()
   const stores: Map<string, import('../ports.ts').KV> = new Map()
   let forSession: (sessionId: string) => string[] = () => []
@@ -119,7 +124,12 @@ export function createTestHostPort(options: TestHostPortOptions = {}) {
       },
     },
     prompt: {
-      register: (section: { name: string, order: number, text: (context: { sessionId: string | null }) => string }) => {
+      register: (section: {
+        name: string
+        order: number
+        prepare?: (context: PromptContext) => void | Promise<void>
+        text: (context: PromptContext) => string
+      }) => {
         promptSections.push(section)
       },
     },
@@ -163,12 +173,16 @@ export function createTestHostPort(options: TestHostPortOptions = {}) {
       args: Record<string, unknown> = {},
       sessionId: string|null = null,
       callId?: string,
+      contextRef?: string,
     ): Promise<any> => {
       const spec = tools.get(name)
       if (spec === undefined) throw new Error(`宿主没有注册工具：${name}`)
       callCounter += 1
       const stableCallId = callId?.trim() || `call-${callCounter}`
-      const result = await spec.execute(args, { sessionId, callId: stableCallId })
+      const result = await spec.execute(args, {
+        sessionId, callId: stableCallId,
+        ...(contextRef ? { contextRef } : {}),
+      })
       return result && typeof result === 'object' && !Array.isArray(result)
         ? { ...result, callId: stableCallId }
         : result

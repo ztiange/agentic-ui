@@ -17,7 +17,7 @@ export const VIEW_STYLES = `
 `
 
 /**
- * @typedef {(event: Record<string, any>, ctx?: Record<string, any>) => (Element | { node: Element, dispose: () => void, update: (ctx: Record<string, any>) => void })} ViewRender
+ * @typedef {(event: Record<string, any>, ctx?: Record<string, any>) => (Element | { node: Element, dispose: () => void, update: (ctx: Record<string, any>, event?: Record<string, any>) => void })} ViewRender
  * @typedef {{ name: string, render: ViewRender }} View
  */
 
@@ -31,14 +31,31 @@ export function createViewRegistry(views) {
   const map = new Map()
   /** @type {WeakMap<Element, () => void>} */
   const disposers = new WeakMap()
-  /** @type {WeakMap<Element, (ctx: Record<string, any>) => void>} */
+  /** @type {WeakMap<Element, (ctx: Record<string, any>, event?: Record<string, any>) => void>} */
   const updates = new WeakMap()
+  /** @type {WeakMap<Element, Record<string, any>>} */
+  const events = new WeakMap()
+  /** @type {WeakMap<Element, string>} */
+  const signatures = new WeakMap()
   /** @param {Element} container */
   function clear(container) {
     disposers.get(container)?.()
     disposers.delete(container)
     updates.delete(container)
+    events.delete(container)
+    signatures.delete(container)
     container.replaceChildren()
+  }
+  /** 同一表单实例、同一 view 的刷新只更新属性；实例变化或换 view 才真正卸载。 */
+  /** @param {Record<string, any>} event */
+  function signatureOf(event) {
+    const target = event?.target ?? {}
+    return [
+      String(event?.sessionId ?? ''),
+      String(event?.surface ?? ''),
+      String(target.view ?? ''),
+      String(event?.form?.instanceId ?? ''),
+    ].join('\u0000')
   }
   for (const view of views) {
     if (view === null || typeof view !== 'object' || typeof view.name !== 'string' || view.name === '') {
@@ -48,12 +65,69 @@ export function createViewRegistry(views) {
     if (map.has(view.name)) throw new TypeError(`view 重名：${view.name}`)
     map.set(view.name, view)
   }
+  /** @param {Element} container @param {Record<string, any>} event @param {Record<string, any>} [ctx] */
+  function render(container, event, ctx) {
+    const target = event?.target ?? {}
+    const name = typeof target.view === 'string' ? target.view : ''
+    const view = map.get(name)
+    const signature = signatureOf(event)
+    if (view !== undefined && signatures.get(container) === signature && updates.has(container)) {
+      events.set(container, event)
+      updates.get(container)?.(ctx ?? {}, event)
+      return name
+    }
+    clear(container)
+    const result = view === undefined ? unknownCard(event) : view.render(event, ctx)
+    mountResult(container, result, event, signature, view)
+    return view === undefined ? null : name
+  }
+  /**
+   * @param {Element} container
+   * @param {any} result
+   * @param {Record<string, any>} event
+   * @param {string} signature
+   * @param {View | undefined} view
+   */
+  function mountResult(container, result, event, signature, view) {
+    if (result !== null && typeof result === 'object' && 'node' in result) {
+      container.replaceChildren(result.node)
+      disposers.set(container, result.dispose)
+      updates.set(container, result.update)
+      events.set(container, event)
+      signatures.set(container, signature)
+    } else {
+      container.replaceChildren(result)
+      events.set(container, event)
+      signatures.set(container, signature)
+      // 旧 DOM 视图只在首次渲染时读取选中项，消费或移除后也要同步。
+      if (event.surfaceSpec?.selection) {
+        updates.set(container, (nextCtx, nextEvent) => {
+          if (view === undefined) return
+          const currentEvent = nextEvent ?? events.get(container) ?? event
+          const next = view.render(currentEvent, nextCtx)
+          if (next !== null && typeof next === 'object' && 'node' in next) {
+            clear(container)
+            mountResult(container, next, currentEvent, signatureOf(currentEvent), view)
+            return
+          }
+          container.replaceChildren(next)
+          events.set(container, currentEvent)
+          signatures.set(container, signatureOf(currentEvent))
+        })
+      }
+    }
+  }
   return {
     /** 已注册的 view 名，诊断用。 */
     names: () => [...map.keys()],
     clear,
-    /** @param {Element} container @param {Record<string, any>} ctx */
-    update(container, ctx) { updates.get(container)?.(ctx) },
+    /** @param {Element} container @param {Record<string, any>} ctx @param {Record<string, any>} [event] */
+    update(container, ctx, event) {
+      const updater = updates.get(container)
+      if (!updater) return
+      if (event !== undefined) events.set(container, event)
+      updater(ctx, event ?? events.get(container))
+    },
     /**
      * 把事件渲染进容器。返回实际命中的 view 名；未知时返回 null 并画出兜底卡片。
      *
@@ -64,23 +138,7 @@ export function createViewRegistry(views) {
      * @param {Record<string, any>} [ctx]
      * @returns {string|null}
      */
-    render(container, event, ctx) {
-      const target = event?.target ?? {}
-      const name = typeof target.view === 'string' ? target.view : ''
-      const view = map.get(name)
-      clear(container)
-      const result = view === undefined ? unknownCard(event) : view.render(event, ctx)
-      if ('node' in result) {
-        container.replaceChildren(result.node)
-        disposers.set(container, result.dispose)
-        updates.set(container, result.update)
-      } else {
-        container.replaceChildren(result)
-        // 旧 DOM 视图只在首次渲染时读取选中项，消费或移除后也要同步。
-        if (event.surfaceSpec?.selection) updates.set(container, next => this.render(container, event, next))
-      }
-      return view === undefined ? null : name
-    },
+    render,
   }
 }
 

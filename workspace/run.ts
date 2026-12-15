@@ -15,6 +15,7 @@
  */
 import { PROTOCOL_VERSION, createRuntime } from '../src/index.ts'
 import { createTestHostPort } from '../src/testing/host.ts'
+import { randomUUID } from 'node:crypto'
 import { NAMESPACE, createDemoDomain } from './compose.ts'
 import { mountTasks } from './tasks.ts'
 import { buildWorkspace } from './build.ts'
@@ -47,6 +48,7 @@ for (let index = 0; index < argv.length; index += 1) {
 
 const registry = await buildWorkspace()
 const textSessions = new Set<string>()
+const turnContexts = new Map<string, string>()
 const domain = createDemoDomain()
 const port = createTestHostPort({
   policyFor: id => ({ tools: textSessions.has(id) ? queries : 'all', interactiveAnswers: !textSessions.has(id) }),
@@ -89,6 +91,8 @@ port.http.route('/dev', async (req, res) => {
       // 没模型时也能看「模型下一轮会看到什么」：把 prompt 段按 order 拼起来（空段省略）。
       // 观察不消费：选中段用只读快照（`selectionSectionOf`），不能借调试把待发选中清掉。
       const sessionId = url.searchParams.get('sessionId')
+      const messageId = url.searchParams.get('messageId') ?? undefined
+      const context = { sessionId, ...(messageId ? { messageId } : {}) }
       const sections = host
         .promptSections()
         .map((section) => ({
@@ -96,17 +100,38 @@ port.http.route('/dev', async (req, res) => {
           order: section.order,
           text: section.name.endsWith(':selection-context')
             ? host.selectionSectionOf(sessionId)
-            : section.text({ sessionId }),
+            : section.text(context),
         }))
         .filter((section) => section.text !== '')
         .sort((left, right) => left.order - right.order)
-      send(res, 200, { ok: true, sessionId, sections, text: sections.map((section) => section.text).join('\n\n') })
+      send(res, 200, {
+        ok: true, sessionId, ...(messageId ? { messageId } : {}),
+        sections, text: sections.map((section) => section.text).join('\n\n'),
+      })
+      return
+    }
+    if (method === 'POST' && rest === 'send') {
+      const body = await readJson(req)
+      const sessionId = typeof body.sessionId === 'string' ? body.sessionId : ''
+      if (!port.inspect.sessions.has(sessionId)) throw new Error('未知会话')
+      const messageId = typeof body.messageId === 'string' && body.messageId.trim()
+        ? body.messageId.trim() : randomUUID()
+      const capture = await host.captureFormForMessage(sessionId, messageId, {
+        mode: body.mode === 'reference' ? 'reference' : 'send',
+      })
+      turnContexts.set(sessionId, messageId)
+      send(res, 200, { ok: true, sessionId, messageId, capture })
       return
     }
     if (method === 'POST' && rest === 'prompt') {
-      const { sessionId } = await readJson(req)
+      const body = await readJson(req)
+      const { sessionId } = body
       if (!port.inspect.sessions.has(sessionId)) throw new Error('未知会话')
-      send(res, 200, { ok: true, text: port.renderPrompt(sessionId) })
+      const messageId = typeof body.messageId === 'string' && body.messageId.trim()
+        ? body.messageId.trim() : randomUUID()
+      const text = await host.preparePrompt({ sessionId, messageId })
+      turnContexts.set(sessionId, messageId)
+      send(res, 200, { ok: true, sessionId, messageId, text })
       return
     }
     if (method === 'POST' && rest === 'tool') {
@@ -115,7 +140,14 @@ port.http.route('/dev', async (req, res) => {
       const callId = typeof body.callId === 'string' ? body.callId : undefined
       if (name === '') throw new Error('缺少 name')
       const sessionId = typeof body.sessionId === 'string' ? body.sessionId : null
-      send(res, 200, { ok: true, result: await port.callTool(name, body.args ?? {}, sessionId, callId) })
+      const explicit = typeof body.contextRef === 'string' && body.contextRef.trim()
+        ? body.contextRef.trim()
+        : typeof body.messageId === 'string' && body.messageId.trim() ? body.messageId.trim() : undefined
+      const contextRef = explicit ?? (sessionId ? turnContexts.get(sessionId) : undefined)
+      send(res, 200, {
+        ok: true,
+        result: await port.callTool(name, body.args ?? {}, sessionId, callId, contextRef),
+      })
       return
     }
     if (method === 'GET' && rest === 'model') {
@@ -168,7 +200,8 @@ workspace 已在 ${url} 运行（协议 v${PROTOCOL_VERSION}，前缀 /agentic�
   dev 端点   POST /dev/session?mode=visual|text          ← 新建演示会话
              GET  /dev/tools?sessionId=<id>
              GET  /dev/context?sessionId=<id>             ← 看模型下一轮会看到的 prompt 段
-             POST /dev/prompt { sessionId }              ← 模拟下一轮并消费引用
+             POST /dev/send { sessionId, messageId? }     ← 发送消息前捕获当前表单快照
+             POST /dev/prompt { sessionId, messageId? }   ← 模拟下一轮并消费引用
              POST /dev/tool  { name, args?, sessionId }   ← 模拟模型调工具（仅示例）
              GET  /dev/model                              ← 真实模型是否已配置密钥
              POST /dev/generate { question, sessionId, tool }  ← 真实模型按回答扩展提示词生成程序

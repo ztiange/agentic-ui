@@ -194,7 +194,7 @@ classDiagram
 
 ### 对外接口 · runtime.ts
 
-**依赖能力的两类契约。** 装配时接收 Application，遍历每个 Capability，沿 Tool 访问 Resolver 和可选的 Surface，再从 Form 找到 Action 和 Executor。执行时读取 Binding 和 ActionOffer，构造 ReadContext 或 WriteContext。能力定义 ExecuteResult，运行时将它转换为面向工作区的 SubmissionResult。
+**依赖能力的两类契约。** 装配时接收 Application，遍历每个 Capability，沿 Tool 访问 Resolver 和可选的 Surface，再从 Form 找到 Action 和 Executor。执行时读取 Binding 和 ActionOffer，构造 ReadContext 或 WriteContext。能力定义 ExecuteResult，运行时将它转换为面向工作区的 SubmissionResult。下面的节选展示兼容草稿路径的核心契约；迁移表单的绑定、适配器与生命周期接口见[Agentic Form 接入规范](agentic-form-spec.md)。
 
 ```ts
 import type { Application, ActionOffer } from './application'
@@ -281,23 +281,25 @@ export interface WorkspacePort {
 }
 ```
 
-Runtime 从宿主获取经认证的账户与工作区。AgentPort 和 WorkspacePort 由宿主按已认证会话分别提供，分派时重新校验身份。Agent 只能调用授权工具与提出草稿。只有工作区中的用户操作可触发提交和二次确认。以上节选展示跨模块边界，导航回执、采用或忽略建议、编辑与撤销仍由运行时协议处理。
+Runtime 从宿主获取经认证的账户与工作区。AgentPort 和 WorkspacePort 由宿主按已认证会话分别提供，分派时重新校验身份。Agent 只能调用授权工具与提出字段修改建议。只有工作区中的用户操作可触发提交和二次确认。以上节选展示跨模块边界，导航回执、采用或忽略建议、编辑与撤销仍由运行时协议处理。
 
-**上下文来源**　工作区回报当前主界面及编辑版本。宿主在发起建议时绑定这份快照，无需模型猜测版本。Runtime 收到请求后再次核对。ToolResult 中的 dispatched 只表示导航已派发，界面是否成功显示以导航回执为准。
+**上下文来源**　未迁移表单沿用 v4 草稿路径，在工具调用入队时记录工作区的表单实例和草稿版本。启用 `formEditing: 1` 的表单通过[编辑接口](form-conversation.md)的 `getValues()` 捕获当次读取或显式引用的完整授权 JSON，`form_propose()` 以该快照为依据，组件内尚未保存的输入也包含在内。ToolResult 中的 dispatched 只表示导航已派发，界面是否成功显示以导航回执为准。
 
 ### 会话的两种模式
 
 - **漫游式**　`openFree` 创建无 Scope 的新会话。回到已有会话时按照宿主 sessionId 恢复。查询天气、修改个人设置均可使用普通能力。
 - **主题式**　`openScoped` 使用宿主隔离域、账户、工作区及 `scope.type + scope.id` 定位默认会话。项目、文档和任务都可成为主题。并发进入同一主题时收敛到同一默认会话。
 
-首次进入时应用 Profile 和初始入口。再次进入先恢复原会话和草稿，重读最新业务事实与权限，按新策略收窄工具，避免重复初始化覆盖草稿。入口改变或目标不符时停止复用旧表单。无读取权限时清除敏感展示，失效的任务入口不得自动退回普通办理。
+首次进入时应用 Profile 和初始入口。再次进入先恢复原会话（未迁移表单可恢复草稿），重读最新业务事实与权限，按新策略收窄工具，避免重复初始化覆盖草稿。入口改变或目标不符时停止复用旧表单。无读取权限时清除敏感展示，失效的任务入口不得自动退回普通办理。
 
 ### 工作区状态的边界
 
+下面是兼容路径的运行时状态。v4 的可选能力 `formEditing: 1` 已按 [Agentic Form 接入规范](agentic-form-spec.md)和[编辑接口](form-conversation.md)实现：迁移表单自行管理输入，框架按绑定、快照和字段差异核对建议，宿主按需恢复输入，业务草稿由应用声明为 Action。绑定、适配器与生命周期状态由 [form-collab.ts](../../src/runtime/form-collab.ts)维护，不放入下图的兼容工作区字段。
+
 1. **主界面**　同一时刻最多一个可编辑 Form。打开另一个主界面前，先处理未保存的修改。查询天气可以临时展示只读 View，关闭后回到原 Form。若未来需要多表单并行编辑，再评估独立实例模型。
-2. **三个不同的版本**　`generation` 标识本次主界面挂载范围。切换主对象时更换，旧提案和旧确认失效。`draftVersion` 标识运行时草稿版本，保存草稿或采用建议时递增。浏览器中尚未保存的输入不会改变该版本。`revision` 由业务端产生，写入时校验。单次导航另用 commandId 收取回执。
+2. **三个不同的版本**　`generation` 标识本次主界面挂载范围。切换主对象时更换，旧提案和旧确认失效。`draftVersion` 标识兼容路径的运行时草稿版本，保存草稿或采用建议时递增；迁移表单不依赖它，改用绑定和快照三值比较。浏览器中尚未保存的输入不会改变 `draftVersion`。`revision` 由业务端产生，写入时校验。单次导航另用 commandId 收取回执。
 3. **数据保存**　类型仅列出关键状态。宿主可通过 KV 持久化主题索引、表单草稿和恢复主界面所需的受信入口参数，必要时重新解析展示数据。编辑状态与业务授权分开保存。回到会话不会自动恢复已失效的授权。
-4. **界面反馈**　用户选中的项目作为下一轮对话的一次性引用。Agent 的[修改建议（Proposal）](proposal.md)由用户决定采用或忽略。采用只更新草稿，业务提交仍需单独操作。
+4. **界面反馈**　用户选中的项目作为下一轮对话的一次性引用。用户决定是否采用 Agent 的[修改建议（Proposal）](form-conversation.md)。兼容路径在采用时更新草稿，迁移表单只更新当前界面并保留无关输入；业务提交仍需单独操作。
 
 ## 04　应用契约模块
 

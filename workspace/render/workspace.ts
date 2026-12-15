@@ -1,4 +1,5 @@
 import { workspaceRequest } from '../../src/client.ts'
+import { createFormSessionClient } from '../../src/form/browser.ts'
 
 type Task = { id: string, title: string }
 export type Navigation = { tasks: Task[], continuous: boolean }
@@ -16,8 +17,13 @@ export function workspaceConnection(id: string, handlers: Handlers) {
   let loaded = false
   let loading = false
   let taskEnabled = false
+  const forms = createFormSessionClient(id)
   const request = (path: string, body?: Record<string, unknown>) => workspaceRequest(path, id, body)
   function fail(error: unknown) { if (active) handlers.error(String(error)) }
+  function deliver(event: any) {
+    forms.observe(event)
+    handlers.render(event)
+  }
   async function tasks() {
     const data = await request('/agentic-tasks')
     if (active) {
@@ -39,7 +45,7 @@ export function workspaceConnection(id: string, handlers: Handlers) {
     const start = ++sequence
     const { current } = await request('/agentic/workspace')
     if (!active || sequence !== start) return
-    if (current || loaded) handlers.render(current ? { ...current, sessionId: id } : null)
+    if (current || loaded) deliver(current ? { ...current, sessionId: id } : null)
     loaded = !!current
   }
   return {
@@ -51,11 +57,12 @@ export function workspaceConnection(id: string, handlers: Handlers) {
     refresh() { void refresh().catch(fail) },
     receive(event: any) {
       if (!active || event.sessionId !== id) return
+      if (forms.receive(event)) return
       if (event.kind === 'session-focus') handlers.focus(event.nextSessionId)
       if (event.kind === 'navigate') {
         sequence++
         loaded = true
-        handlers.render(event)
+        deliver(event)
       } else if (['committed','workspace-changed','proposal','proposal-settled'].includes(event.kind)) {
         void refresh().catch(fail)
         if (taskEnabled && event.kind === 'committed') void choose({ advance: true })
@@ -63,6 +70,11 @@ export function workspaceConnection(id: string, handlers: Handlers) {
     },
     choose,
     back: () => request('/agentic/back', {}).catch(fail),
-    close() { active = false },
+    close() { active = false; forms.dispose() },
+    get connectionId() { return forms.connectionId },
+    formMountFor(event: any) { return forms.formMountFor(event) },
+    captureForm(contextRef?: string) { return forms.capture(contextRef, 'send') },
+    referenceForm() { return forms.reference() },
+    forms,
   }
 }

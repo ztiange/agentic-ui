@@ -3,7 +3,9 @@ import type { WorkspacePort } from '../runtime.ts'
 import type { UIHostPort, SessionRef } from '../ports.ts'
 import type { Fields, Surface } from '../application.ts'
 import { publicSurfaceOf } from './catalog.ts'
-import { AgenticError, CODES, PROTOCOL_VERSION, routesOf } from '../protocol.ts'
+import {
+  AgenticError, CODES, FORM_EDITING_CAPABILITY, PROTOCOL_VERSION, routesOf,
+} from '../protocol.ts'
 import { methodNotAllowed, readJsonBody, requireText, sendError, sendJson } from '../http.ts'
 
 const PROTOCOL_HEADER = 'x-agentic-protocol'
@@ -21,11 +23,13 @@ export function createTransport(options: {
   ackNavigation(body: Fields): Fields
   selectionOf(id: string): unknown
   onEvent?: (event: Fields) => void
+  forms?: () => ((operation: string, body: Fields, req: any) => Promise<unknown>) | undefined
+  formDisconnected?: (sessionId: string, connectionId: string) => void
 }) {
   const { prefix, host, namespace, workspace, now, identityOf, visibleSurfaces, workspaceFor,
     ackNavigation, selectionOf } = options
   const routes = routesOf(prefix)
-  type Subscriber = { send: (line: string) => void, close: () => void }
+  type Subscriber = { send: (line: string) => void, close: () => void, connectionId?: string }
   const subscribers = new Map<string, Set<Subscriber>>()
   function publish(event: Record<string, unknown> & { sessionId: string }) {
     const payload = { ...event, at: new Date(now()).toISOString() }
@@ -34,6 +38,23 @@ export function createTransport(options: {
     // 观测回调不参与业务事务，失败不能把已提交的写入报告成失败。
     try { options.onEvent?.(structuredClone(payload)) } catch { /* 隔离宿主日志 */ }
     return payload
+  }
+  function publishTo(sessionId: string, connectionId: string, event: Record<string, unknown>) {
+    const payload = { ...event, sessionId, at: new Date(now()).toISOString() }
+    const line = `data: ${JSON.stringify(payload)}\n\n`
+    let delivered = 0
+    for (const subscriber of subscribers.get(sessionId) ?? []) {
+      if (subscriber.connectionId !== connectionId) continue
+      subscriber.send(line)
+      delivered += 1
+    }
+    return delivered
+  }
+  function hasConnection(sessionId: string, connectionId: string): boolean {
+    for (const subscriber of subscribers.get(sessionId) ?? []) {
+      if (subscriber.connectionId === connectionId) return true
+    }
+    return false
   }
   function forbidden(): never {
     throw new AgenticError(403, CODES.sessionForbidden, '未授权访问该会话或使用该能力')
@@ -163,6 +184,17 @@ export function createTransport(options: {
         return { body: { ok: true } }
       })
     }
+    if (head === 'forms' && tail && ['bind','unbind','capture','reference','response','apply','dismiss'].includes(tail)) {
+      if (method !== 'POST') return methodNotAllowed(res, 'POST')
+      const handler = options.forms?.()
+      if (!handler) return unknownRoute(res, pathname)
+      return guarded(req, res, async ({ identity }) => {
+        const body = await readJsonBody(req)
+        const sessionId = authorizedSession(req, body.sessionId, identity.accountId)
+        const result = await handler(tail!, { ...body, sessionId }, req)
+        return { body: { ok: true, ...(result && typeof result === 'object' ? result : {}) } }
+      })
+    }
     unknownRoute(res, pathname)
   }
 
@@ -209,6 +241,7 @@ export function createTransport(options: {
       surfaceCount: options.surfaceCount(),
       ready: true,
       error: null,
+      capabilities: { formEditing: FORM_EDITING_CAPABILITY },
       workspace: { configured: workspace !== '', path: workspace === '' ? null : workspace },
       identity,
     })
@@ -227,13 +260,20 @@ export function createTransport(options: {
     })
     const members = subscribers.get(id) ?? new Set<Subscriber>()
     subscribers.set(id, members)
+    const connectionId = typeof url.searchParams.get('connectionId') === 'string' && url.searchParams.get('connectionId')!.trim()
+      ? url.searchParams.get('connectionId')!.trim() : undefined
     const heartbeat = setInterval(() => send(': ping\n\n'), 25000)
     heartbeat.unref()
-    const subscription = { send, close }
+    let disconnected = false
+    const subscription: Subscriber = { send, close, connectionId }
     function close() {
       if (!members.delete(subscription)) return
       if (!members.size) subscribers.delete(id)
       clearInterval(heartbeat)
+      if (!disconnected && connectionId) {
+        disconnected = true
+        options.formDisconnected?.(id, connectionId)
+      }
       res.end()
     }
     function send(line: string) {
@@ -253,5 +293,5 @@ export function createTransport(options: {
       for (const subscriber of group) subscriber.close()
     }
   }
-  return { handler, publish, routes, close }
+  return { handler, publish, publishTo, hasConnection, routes, close }
 }

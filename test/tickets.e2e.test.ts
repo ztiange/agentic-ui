@@ -1,11 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { CODES, PROTOCOL_VERSION } from '../src/index.ts'
-import { app, note, triage, first, second, stamp, form, open } from './support/runtime.ts'
+import { app, legacyApp, note, triage, first, second, stamp, form, open } from './support/runtime.ts'
 import { callJson } from './support/hello.ts'
+import { createTicketFormHarness } from './support/form.ts'
 
 test('移除任务层后可以直接查看工单、建议、采用、人工保存备注', async t => {
-  const a = app(t, {}, false)
+  const a = legacyApp(t, {}, false)
   const { get, post } = await a.http()
   const { ref: { sessionId: id }, ws } = await a.free()
   assert.equal((await get('/agentic-tasks', id)).status, 404)
@@ -115,4 +116,68 @@ test('HTTP 栅栏覆盖工作区、读写与导航，拒绝时不打开业务会
   for (const path of ['/agentic/events','/agentic/workspace','/agentic-tasks']) assert.equal((await get(path, 'x')).status, 403)
   for (const path of ['/agentic/submit','/agentic/confirm','/agentic-tasks']) assert.equal((await post(path, 'x')).status, 403)
   assert.equal(a.host.inspect.sessions.size, 0)
+})
+
+test('迁移工单按授权读取未提交分诊，采用或忽略建议都不写入业务记录', async t => {
+  const h = await createTicketFormHarness(t, {
+    open: 'task', initial: { note: '待核实', decision: 'rejected' },
+  })
+  const readTicket = async () => (await h.domain.tickets.read('T-1001', { actorId: 'E1001' })).data
+  const before = await readTicket()
+  await h.capture('msg-ticket-read')
+  const values = await h.toolCall('form_get_values', {}, 'msg-ticket-read')
+  assert.equal(values.status, 'ok')
+  assert.deepEqual(values.data, { note: '待核实', decision: 'rejected' })
+
+  const dismissedProposal = await h.toolCall('form_propose', { changes: { note: '请核对新抬头' } }, 'msg-ticket-read')
+  assert.equal(dismissedProposal.status, 'ok')
+  const dismissView = (await h.current())?.editing?.proposal
+  assert.ok(dismissView)
+  assert.equal((await h.request('dismiss', { proposalId: dismissView.proposalId })).state, 'dismissed')
+  assert.deepEqual(await readTicket(), before)
+  assert.equal(h.store.note, '待核实')
+  assert.equal(h.store.decision, 'rejected')
+
+  const appliedProposal = await h.toolCall('form_propose', { changes: { note: '请核对新抬头' } }, 'msg-ticket-read')
+  assert.equal(appliedProposal.status, 'ok')
+  const applyView = (await h.current())?.editing?.proposal
+  assert.ok(applyView)
+  const applied = await h.request('apply', { proposalId: applyView.proposalId })
+  assert.equal(applied.state, 'applied')
+  assert.deepEqual(applied.paths, ['/note'])
+  assert.equal(h.store.note, '请核对新抬头')
+  assert.equal(h.store.decision, 'rejected')
+  assert.deepEqual(await readTicket(), before, '采用建议不触发业务写入')
+  const reread = await h.toolCall('form_get_values', {}, 'msg-ticket-read')
+  assert.deepEqual(reread.data, { note: '请核对新抬头', decision: 'rejected' })
+})
+
+test('迁移工单保存备注只写业务备注，保留未提交分诊且不办结任务', async t => {
+  const h = await createTicketFormHarness(t, {
+    open: 'task', initial: { note: '待核实', decision: 'accepted' },
+  })
+  const initial = await h.domain.tickets.read('T-1001', { actorId: 'E1001' })
+  await h.capture('msg-ticket-partial')
+  const proposed = await h.toolCall('form_propose', { changes: { note: '尚未采用' } }, 'msg-ticket-partial')
+  assert.equal(proposed.status, 'ok')
+  const page = await h.current()
+  assert.ok(page)
+  const submitted = await h.ws.submit({
+    generation: page.generation, draftVersion: page.draftVersion,
+    actionId: 'addNote', fields: { note: '待核实' }, submissionId: 'ticket-note-only',
+  })
+  assert.equal(submitted.state, 'committed')
+  const detail = await h.domain.tasks.detail('triage-T-1001')
+  const ticketRead = await h.domain.tickets.read('T-1001', { actorId: 'E1001' })
+  const ticket = ticketRead.data
+  assert.equal(detail.state, 'pending')
+  assert.equal(ticket.state, 'pending')
+  assert.equal(Number(ticketRead.binding.revision), Number(initial.binding.revision) + 1)
+  assert.deepEqual(ticket.notes, ['待核实'])
+  assert.equal(h.store.decision, 'accepted')
+  assert.equal(h.store.note, '待核实')
+  assert.deepEqual(await h.runtime.agentFor(h.ref).getValues(), { note: '待核实', decision: 'accepted' })
+  const after = await h.current()
+  assert.equal(after?.editing?.ready, true)
+  assert.equal(after?.editing?.proposal, undefined)
 })

@@ -5,6 +5,7 @@ import type { SavedDraft, WorkspaceState } from './workspace.ts'
 import { AgenticError, CODES } from '../protocol.ts'
 import { requireText } from '../http.ts'
 import { createKeyedQueue } from './serial.ts'
+import { FORM_TOOLS } from '../form/types.ts'
 
 export type Session = SessionRef & {
   actorId: string
@@ -21,6 +22,7 @@ export function createSessions(options: {
   makeWorkspace: (id: string, actor: string) => WorkspaceState
   lookup: (name: string) => Tool
   applicationSkills: () => ReadonlyMap<string, readonly string[]>
+  collaborativeFormTools: () => ReadonlySet<string>
 }) {
   const { host, namespace, workspace, identity, makeWorkspace, lookup } = options
   const sessions = new Map<string, Session>()
@@ -31,6 +33,11 @@ export function createSessions(options: {
   function allowed(id: string, name: string) {
     const tools = host.session.policyFor(id)?.tools
     const profile = sessions.get(id)?.profile
+    if (name === FORM_TOOLS.getValues || name === FORM_TOOLS.propose) {
+      return [...options.collaborativeFormTools()].some(tool =>
+        (tools === 'all' || !!tools?.includes(tool)) &&
+        (!profile || profile.tools.includes(tool)))
+    }
     return (tools === 'all' || !!tools?.includes(name)) && (!profile || profile.tools.includes(name))
   }
   function keyOf(actor: string, scope: ScopedSessionSpec['scope']) {

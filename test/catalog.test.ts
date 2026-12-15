@@ -116,7 +116,7 @@ test('内置工作区视图均可独立启用，服务端工具与浏览器注�
     ['hello-world', 'hello', ['greet_ui_hello_world', 'greet_ui_hello_person']],
     ['weather', 'weather.forecast', ['weather_query', 'greet_ui_weather_forecast', 'weather_openui_query']],
     ['quotes', 'quotes', ['greet_ui_market_quotes', 'quotes_openui_query']],
-    ['tickets', 'ticket', ['ticket_open']],
+    ['tickets', 'ticket', ['form_get_values', 'form_propose', 'ticket_open']],
     ['files', 'files', ['greet_ui_files_browse']],
   ] as const) {
     const { workspace, manifest } = await fixture(t)

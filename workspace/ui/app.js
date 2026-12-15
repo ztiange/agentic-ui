@@ -6,6 +6,24 @@ const views = createViewRegistry(VIEWS)
 const $ = id => document.getElementById(id)
 const stage = $('stage')
 let active
+
+function newMessageId(prefix) {
+  const cryptoApi = globalThis.crypto
+  if (cryptoApi && typeof cryptoApi.randomUUID === 'function') return prefix + '-' + cryptoApi.randomUUID()
+  return prefix + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10)
+}
+
+function clearHosts(session) {
+  if (!session) return
+  for (const host of [session.mainHost, session.previewHost]) {
+    if (!host) continue
+    views.clear(host)
+    host.remove()
+  }
+  session.mainHost = undefined
+  session.previewHost = undefined
+}
+
 document.head.append(el('style', '', VIEW_STYLES))
 
 async function request(url, body) {
@@ -112,7 +130,7 @@ function connection(session, connected) {
   $('status').dataset.connected = String(connected)
   if (dev) {
     const disabled = !connected || session.busy || !session.specs?.length
-    for (const button of document.querySelectorAll('#says button, #runner input, #runner button, #runner select')) {
+    for (const button of document.querySelectorAll('#says button, #form-actions button, #runner input, #runner button, #runner select')) {
       button.disabled = disabled
     }
   }
@@ -137,7 +155,9 @@ function configure(session, name, defaults = {}) {
     input.required = spec.parameters.required?.includes(key) ?? false
     const value = defaults[key] ?? field.default
     input.value = value === undefined ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value)
-    input.placeholder = field.type === 'object' ? '{"note":"建议内容"}' : field.type === 'array' ? 'JSON 数组' : input.required ? '必填' : '可选'
+    input.placeholder = field.anyOf ? '字段对象或 JSON Patch 数组'
+      : field.type === 'object' ? '{"note":"建议内容"}'
+        : field.type === 'array' ? 'JSON 数组' : input.required ? '必填' : '可选'
     label.append(input)
     $('args').append(label)
   }
@@ -180,7 +200,10 @@ function controls(session) {
         const type = spec.parameters.properties[input.name].type
         args[input.name] = type === 'string' ? input.value : JSON.parse(input.value)
       }
-      const { result } = await request('/dev/tool', { name, args, sessionId: session.id })
+      const contextRef = session.messageId ?? session.turnMessageId
+      const { result } = await request('/dev/tool', {
+        name, args, sessionId: session.id, ...(contextRef ? { contextRef } : {}),
+      })
       if (session !== active) return
       if (result.status !== 'ok') throw new Error(result.message)
       if (result.data?.status === 'proposed') note('请在表单核对建议')
@@ -210,6 +233,7 @@ function context(session) {
     surfaceSpec,
     selected: session.selection?.surface === surface ? session.selection.items : [],
     saveSelection: items => save(session, surface, items),
+    formMount: session.workspace?.formMountFor(session.event),
   }
 }
 
@@ -223,7 +247,7 @@ async function save(session, surface, items) {
 
 function selection(session, event) {
   session.selection = event
-  if (session.event) views.update(stage, context(session))
+  if (session.event) views.update(session.event.preview ? session.previewHost : session.mainHost, context(session))
   if (!dev) return
   if (event.items.length) $('prompt').hidden = true
   const box = $('attachment')
@@ -237,24 +261,53 @@ function selection(session, event) {
 async function navigate(session, event) {
   session.event = event
   document.getElementById('back')?.remove()
-  if (!event) { views.clear(stage); stage.replaceChildren(); return }
+  if (!event) {
+    clearHosts(session)
+    views.clear(stage)
+    stage.replaceChildren()
+    return
+  }
   if (event.preview) {
     const back = el('button', '', '返回表单')
     back.id = 'back'
     back.onclick = () => session.workspace.back()
     stage.before(back)
+  } else if (session.previewHost) {
+    views.clear(session.previewHost)
+    session.previewHost.remove()
+    session.previewHost = undefined
+  }
+  let host
+  if (event.preview) {
+    if (session.mainHost) session.mainHost.hidden = true
+    if (!session.previewHost) {
+      session.previewHost = el('div')
+      stage.append(session.previewHost)
+    }
+    stage.querySelector('.idle')?.remove()
+    session.previewHost.hidden = false
+    host = session.previewHost
+  } else {
+    if (!session.mainHost) {
+      session.mainHost = el('div')
+      stage.replaceChildren(session.mainHost)
+    } else if (!stage.contains(session.mainHost)) {
+      stage.replaceChildren(session.mainHost)
+    }
+    session.mainHost.hidden = false
+    host = session.mainHost
   }
   if (dev) $('answer').hidden = true
   let status = 'unavailable'
   try {
-    const view = views.render(stage, event, context(session))
+    const view = views.render(host, event, context(session))
     if (view) status = 'applied'
     log(`navigate · ${event.surface} → ${view ?? '缺少视图'}`)
   } catch {
-    views.clear(stage)
-    stage.append(el('div', 'agentic-unknown', '视图加载失败'))
+    views.clear(host)
+    host.append(el('div', 'agentic-unknown', '视图加载失败'))
     if (typeof event.target?.params?.summary === 'string') {
-      stage.append(el('div', 'fallback', event.target.params.summary))
+      host.append(el('div', 'fallback', event.target.params.summary))
     }
   }
   if (!event.commandId) return
@@ -275,9 +328,10 @@ async function openSession(id, mode) {
   active?.source?.close()
   active?.workspace?.close()
   for (const dispose of active?.demos ?? []) dispose()
+  clearHosts(active)
   $('back')?.remove()
   $('tasks')?.replaceChildren()
-  const session = { id, mode, connected: false }
+  const session = { id, mode, connected: false, messageId: undefined, turnMessageId: undefined }
   active = session
   views.clear(stage)
   $('log').replaceChildren()
@@ -325,7 +379,8 @@ async function openSession(id, mode) {
         else if (tasks.length) add('依次办理', { next: true })
       },
     })
-    const source = new EventSource('/agentic/events' + query + '&protocol=' + VERSION)
+    const source = new EventSource('/agentic/events' + query +
+      '&connectionId=' + encodeURIComponent(session.workspace.connectionId) + '&protocol=' + VERSION)
     session.source = source
     source.onopen = () => {
       if (session !== active) return
@@ -361,15 +416,81 @@ async function prompt(consume) {
   const session = active
   if (!session) return
   try {
+    const previewId = session.messageId ?? session.turnMessageId
     const result = consume
-      ? await request('/dev/prompt', { sessionId: session.id })
-      : await request('/dev/context?sessionId=' + encodeURIComponent(session.id))
+      ? await request('/dev/prompt', {
+          sessionId: session.id,
+          ...(session.messageId ? { messageId: session.messageId } : {}),
+        })
+      : await request('/dev/context?sessionId=' + encodeURIComponent(session.id) +
+          (previewId ? '&messageId=' + encodeURIComponent(previewId) : ''))
     if (active !== session) return
     $('prompt').textContent = result.text || '当前会话无额外提示词'
     $('prompt').hidden = false
-    log(consume ? '模拟下一轮 · 已组装提示词' : '预览提示词 · 保留选中项')
+    if (consume) {
+      session.turnMessageId = result.messageId
+      session.messageId = undefined
+      log('模拟下一轮 · 已组装提示词')
+    } else {
+      log('预览提示词 · 保留快照与选中项')
+    }
   } catch (error) {
     if (session === active) note(error.message, true)
+  }
+}
+
+async function captureForm() {
+  const session = active
+  if (!session?.workspace || session.busy || session.event?.preview) {
+    note(session?.event?.preview ? '请先返回表单再捕获快照' : '当前没有可捕获的表单', true)
+    return
+  }
+  const messageId = newMessageId('msg')
+  session.busy = true
+  connection(session, session.connected)
+  try {
+    const result = await session.workspace.captureForm(messageId)
+    if (active !== session) return
+    if (!result) {
+      note('当前没有已绑定的表单', true)
+      return
+    }
+    session.messageId = messageId
+    session.turnMessageId = undefined
+    note('已捕获当前表单快照 · 可预览提示词或模拟下一轮')
+    log('capture-form · ' + messageId)
+  } catch (error) {
+    if (session === active) note(error.message, true)
+  } finally {
+    session.busy = false
+    connection(session, session.connected)
+  }
+}
+
+async function referenceForm() {
+  const session = active
+  if (!session?.workspace || session.busy || session.event?.preview) {
+    note(session?.event?.preview ? '请先返回表单再引用' : '当前没有可引用的表单', true)
+    return
+  }
+  session.busy = true
+  connection(session, session.connected)
+  try {
+    const result = await session.workspace.referenceForm()
+    if (active !== session) return
+    if (!result?.armed) {
+      note('当前没有已绑定的表单', true)
+      return
+    }
+    session.messageId = undefined
+    session.turnMessageId = undefined
+    note('已引用当前表单，下一条消息进入时会读取当时的表单快照')
+    log('reference-form')
+  } catch (error) {
+    if (session === active) note(error.message, true)
+  } finally {
+    session.busy = false
+    connection(session, session.connected)
   }
 }
 
@@ -389,6 +510,8 @@ async function boot() {
   }
   $('peek').onclick = () => void prompt(false)
   $('consume').onclick = () => void prompt(true)
+  $('capture-form').onclick = () => void captureForm()
+  $('reference-form').onclick = () => void referenceForm()
   $('visual').click()
 }
 

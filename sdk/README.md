@@ -45,7 +45,8 @@ npm pack
 | [package.json](../examples/dsh-tickets/package.json) | 更换包名和版本，保留 ESM、`files`、`exports`、`dsh` 和构建命令。 |
 | [src/application.ts](../examples/dsh-tickets/src/application.ts) | 默认导出同步工厂。通过 `@agentic-ui/sdk` 定义应用、能力、工具和动作。工厂在构建和启动时都会运行，ID 必须稳定。 |
 | [src/schema.ts](../examples/dsh-tickets/src/schema.ts) | 从 `@agentic-ui/sdk/schema` 导入数据契约定义，服务端和组件复用。 |
-| [src/renderers.tsx](../examples/dsh-tickets/src/renderers.tsx) | 从 `@agentic-ui/sdk/client` 导入 `defineRenderer` 和 `formActions`。默认导出按能力 ID 分组的视图数组，例如 `{ followup: [editor] }`。纯查询应用可导出空对象。 |
+| [src/form.ts](../examples/dsh-tickets/src/form.ts) | 可编辑表单的适配器：声明 `descriptor`，实现 `getValues()`、`validate()`、`applyChanges()`，并以 `bindingId + requestId` 保证幂等。 |
+| [src/renderers.tsx](../examples/dsh-tickets/src/renderers.tsx) | 从 `@agentic-ui/sdk/client` 导入 `defineRenderer` 和 `formActions`。可编辑表单在挂载时调用 `formMount.register()` 绑定本地输入。默认导出按能力 ID 分组的视图数组，例如 `{ followup: [editor] }`。纯查询应用可导出空对象。 |
 
 应用工厂可通过闭包让多个能力共享一个服务客户端。把读取凭据、发起请求等操作推迟到服务端实际调用时，避免构建要求真实账户。不要把令牌放进清单、共享 schema、组件、工具结果或包内。当前 `skills` 用于提示词中的技能名，宿主负责实际技能加载。
 
@@ -90,13 +91,22 @@ dsh --profile agentic-packages --host 127.0.0.1 --port 3083
 
 开发时添加业务包也可以使用 `dsh plugin --profile agentic-packages add "link:$PWD/examples/dsh-tickets"`。修改后重建业务包并重启 DSH。先使用启动时给出的完整地址登录，再在同一浏览器打开[工作台](http://127.0.0.1:3083/?agentic=1)。
 
-在「A · 交互视图」中要求“打开工单回访记录，建议把备注写成已收到电子发票”。模型需已在 DSH 中配置。也可以在开发页给工具传入相同参数。
+在「A · 交互视图」中先要求“打开工单回访记录”，表单打开后点击「引用当前表单」，再发送“把回访备注改成已收到电子发票”。模型从提示词快照或 `form_get_values` 取得当前值，再调用 `form_propose`。也可以在开发页点击「发送消息并捕获表单」，直接运行 `form_propose` 传入相同参数。
 
 ```json
-{ "draft": { "note": "已收到电子发票" } }
+{ "changes": { "note": "已收到电子发票" } }
 ```
 
-建议应独立展示，输入框保持原值。「采用建议」把建议填入会话草稿，「忽略」保留原值。示例没有业务提交动作。普通 DSH 会话和「B · 仅文字」不会获得这个表单工具。
+`defineRenderer` 会自动追加共享建议面板，展示原值、当前值和建议值。「采用」只更新提交确认的字段并保留无关输入，「忽略」保持原值。采用和忽略都不写入业务数据，示例没有业务提交动作。
+
+可编辑表单在服务端 `surface` 中声明 `readable`、`suggestible` 和 `dependencies`，开启可选能力 `formEditing: 1`。浏览器组件用本地状态管理输入，在 `formMount.register()` 中提供适配器：
+
+- `describe()` 返回字段、Schema、可读/可建议路径和依赖。
+- `getValues()` 在读取时返回包含未提交输入的完整授权 JSON。
+- `validate(changes)` 在副本上校验增量及联动，不修改界面或产生业务写入。
+- `applyChanges(request)` 在同一次同步更新中核对 `expected`、应用增量并返回 `applied / unchanged / conflict / stale / rejected`。
+
+迁移后的表单拒绝旧 `draft` 参数和 `settle()`；业务提交仍由用户点击 `formActions(...).submit()` 发起，二次确认继续走 `confirm()`。未声明 `readable` 的旧插件继续沿用 v4 草稿路径。DSH 0.2.0-rc.2 原生发送尚不能在入队前自动读取，当前用「引用当前表单」把快照绑定到下一条消息；普通消息不猜测关联。普通 DSH 会话和「B · 仅文字」不会获得这些表单工具。
 
 ## 加载边界
 

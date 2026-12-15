@@ -32,6 +32,9 @@ export function createTicketsCapability({ tickets }: { tickets: TicketService })
     surface: {
       kind: 'form', id: 'ticket.detail', rendererId: 'ticket', title: '工单办理',
       dataSchema: ticket, fields: object({ note, decision }), agentFields: ['note'],
+      readable: ['/note', '/decision'],
+      suggestible: ['/note'],
+      dependencies: { '/note': [] },
       actions: [addNote, triage],
     },
     toAgent: ({ id, title, state, description }) => ({ id, title, state, description }),

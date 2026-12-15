@@ -16,6 +16,8 @@ const view = hello.tools[0]
 const ticket = tickets.tools[0]
 const form = ticket.surface as Form
 const action = form.actions[0]
+const { readable: _readable, suggestible: _suggestible, dependencies: _dependencies, ...legacyForm } = form
+const legacyTicket = { ...ticket, surface: legacyForm }
 
 test('Tool 决定读取方式，同一 Surface 可以被两个 Tool 引用', async () => {
   const alternate = defineTool({
@@ -89,14 +91,36 @@ test('引用同 ID 的另一份界面或占用另一能力组件时拒绝装配'
   assert.throws(() => setup(hello, { id: 'demo', tools: [clone] }), /重名/)
 })
 
-test('Tool 的输入来自 Resolver，表单仅暴露可建议字段，动作从不注册成工具', () => {
+test('迁移表单不暴露旧 draft 参数，未迁移表单保留 v4 建议，动作从不注册成工具', () => {
   const specs = setup(hello, tickets).toolSpecs()
   const { properties } = specs.find(s => s.name === ticket.id)!.parameters
-  assert.deepEqual(Object.keys(properties), ['ticketId', 'draft'])
-  assert.deepEqual(Object.keys((properties.draft as any).properties), ['note'])
-  assert.equal((properties.draft as any).additionalProperties, false)
+  assert.deepEqual(Object.keys(properties), ['ticketId'])
+  assert.ok(specs.some(s => s.name === 'form_get_values'))
+  assert.ok(specs.some(s => s.name === 'form_propose'))
   assert.ok(specs.every(s => !['addNote','triage','confirm','submit'].includes(s.name)))
   assert.ok(!('draft' in specs[0].parameters.properties))
+
+  const legacySpecs = setup(hello, { id: 'legacy', tools: [legacyTicket] }).toolSpecs()
+  const legacyProperties = legacySpecs.find(s => s.name === ticket.id)!.parameters.properties
+  assert.deepEqual(Object.keys(legacyProperties), ['ticketId', 'draft'])
+  assert.deepEqual(Object.keys((legacyProperties.draft as any).properties), ['note'])
+  assert.equal((legacyProperties.draft as any).additionalProperties, false)
+  assert.ok(!legacySpecs.some(s => s.name === 'form_get_values' || s.name === 'form_propose'))
+})
+
+test('迁移表单与未迁移插件可在同一运行时共存，各自使用对应的建议通道', () => {
+  const legacy = {
+    ...legacyTicket,
+    id: 'legacy_ticket_open',
+    surface: { ...legacyForm, id: 'legacy.ticket.detail', rendererId: 'legacy.ticket' },
+  }
+  const specs = setup(hello, tickets, { id: 'legacy', tools: [legacy] }).toolSpecs()
+  const migrated = specs.find(spec => spec.name === ticket.id)!
+  const old = specs.find(spec => spec.name === legacy.id)!
+  assert.equal(Object.hasOwn(migrated.parameters.properties, 'draft'), false)
+  assert.ok(Object.hasOwn(old.parameters.properties, 'draft'))
+  assert.equal(specs.filter(spec => spec.name === 'form_get_values').length, 1)
+  assert.equal(specs.filter(spec => spec.name === 'form_propose').length, 1)
 })
 
 for (const [label, patch] of Object.entries({
@@ -124,6 +148,24 @@ for (const [label, patch] of Object.entries({
   '选中数量为零': { selection: { noun: '单', max: 0 } },
   '选中数量过多': { selection: { noun: '单', max: 51 } },
   '选中数量非整数': { selection: { noun: '单', max: 1.1 } },
+  '可读路径不是数组': { readable: '/note' },
+  '可读路径非法': { readable: ['note'] },
+  '可读路径未在字段声明中': { readable: ['/unknown'] },
+  '可读路径重复': { readable: ['/note', '/note'] },
+  '可建议路径不是数组': { suggestible: '/note' },
+  '可建议路径未在字段声明中': { suggestible: ['/unknown'] },
+  '可建议路径超出可读范围': { readable: ['/note'], suggestible: ['/decision'] },
+  '可建议路径重复': { suggestible: ['/note', '/note'] },
+  '未声明可读路径但声明可建议路径': { readable: undefined, suggestible: ['/note'] },
+  '依赖声明不是对象': { dependencies: [] },
+  '依赖目标非法': { dependencies: { note: [] } },
+  '依赖目标未在字段声明中': { dependencies: { '/unknown': [] } },
+  '依赖目标超出可读范围': { readable: ['/note'], dependencies: { '/decision': [] } },
+  '依赖列表不是数组': { dependencies: { '/note': 'note' } },
+  '依赖字段非法': { dependencies: { '/note': ['note'] } },
+  '依赖字段未在字段声明中': { dependencies: { '/note': ['/unknown'] } },
+  '依赖字段超出可读范围': { readable: ['/note'], dependencies: { '/note': ['/decision'] } },
+  '未声明可读路径但声明依赖': { readable: undefined, dependencies: { '/note': [] } },
 })) test('拒绝错误界面 · ' + label, () => {
   assert.throws(() => setup({ id: 'demo', tools: [{ ...ticket, surface: { ...form, ...patch } } as Tool] }))
 })

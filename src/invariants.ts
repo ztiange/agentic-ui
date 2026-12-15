@@ -54,16 +54,49 @@ export const INVARIANTS: readonly Check[] = [
     async verify(runtime, { session, suggestion, readRevision }) {
       if (!suggestion) return true
       const workspace = runtime.workspaceFor(session)
+      const agent = runtime.agentFor(session)
       const before = (await workspace.current())?.form
       if (!before) return false
       const revision = await readRevision?.()
-      const id = await runtime.agentFor(session).propose(before.generation, before.draftVersion, suggestion)
+      if (before.editing?.supported) {
+        let blocked = false
+        try { await agent.propose(before.generation, before.draftVersion, suggestion) }
+        catch (error) { blocked = (error as { code?: string }).code === 'stale-workspace' }
+        const after = (await workspace.current())?.form
+        if (!blocked || !isDeepStrictEqual(after?.draft, before.draft) ||
+            !isDeepStrictEqual(after?.proposal, before.proposal) ||
+            await readRevision?.() !== revision) return false
+        try { await agent.getValues(); return false }
+        catch (error) {
+          const code = (error as { code?: string }).code
+          return code === 'form-unavailable' || code === 'stale-workspace'
+        }
+      }
+      const id = await agent.propose(before.generation, before.draftVersion, suggestion)
       const current = (await workspace.current())?.form
       await workspace.settle(id, 'dismissed')
       if (current?.proposal?.proposalId !== id || !isDeepStrictEqual(current.draft, before.draft) ||
           await readRevision?.() !== revision) return false
       try { await workspace.settle(id, 'accepted'); return false }
       catch (err) { return (err as { code?: string }).code === 'stale-workspace' }
+    },
+  },
+  {
+    id: 'form-collab', title: '迁移表单不暴露旧草稿，未绑定时读取明确失败',
+    async verify(runtime, { session, call }) {
+      const current = await runtime.workspaceFor(session).current()
+      if (!current?.form?.editing?.supported) return true
+      const specs = runtime.toolSpecs(session.sessionId)
+      const tool = specs.find(spec => spec.name === call.toolId)
+      if (!tool || Object.hasOwn(tool.parameters.properties, 'draft')) return false
+      if (!specs.some(spec => spec.name === 'form_get_values') ||
+          !specs.some(spec => spec.name === 'form_propose')) return false
+      if (runtime.formPromptFor(session.sessionId) !== '') return false
+      try { await runtime.agentFor(session).getValues(); return false }
+      catch (error) {
+        const code = (error as { code?: string }).code
+        return code === 'form-unavailable' || code === 'stale-workspace'
+      }
     },
   },
   {

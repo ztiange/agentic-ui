@@ -15,13 +15,17 @@ export const VIEWS = [
       const element = renderer.render(event, context)
       const node = document.createElement('div')
       let failed = false
+      let currentEvent = event
       const root = createRoot(node, { onUncaughtError: () => { failed = true } })
       try {
         flushSync(() => root.render(element))
         if (failed || !node.hasChildNodes()) throw new Error(`无法挂载 ${renderer.id}`)
         return {
           node, dispose: () => root.unmount(),
-          update: (next: ViewContext) => root.render(renderer.render(event, next)),
+          update: (next: ViewContext, nextEvent?: Parameters<typeof renderer.render>[0]) => {
+            if (nextEvent !== undefined) currentEvent = nextEvent
+            root.render(renderer.render(currentEvent, next))
+          },
         }
       } catch (error) {
         root.unmount()

@@ -17,6 +17,7 @@ import { randomUUID } from 'node:crypto'
 import { mountTasks } from '../tasks.ts'
 import { collectApplications } from '../../src/runtime/catalog.ts'
 import { createRuntime } from '../../src/index.ts'
+import { FORM_TOOLS } from '../../src/form/types.ts'
 import { createDemoDomain } from '../compose.ts'
 import { serveExamples } from '../static.ts'
 import { readJsonBody } from '../../src/http.ts'
@@ -46,7 +47,10 @@ const render = (_args, value) => [{ type: 'text', text: JSON.stringify(value) }]
 export function apply(ctx) {
   const logger = typeof ctx.logger === 'function' ? ctx.logger('agenticui-workspace') : console
   // 单个已认证操作员。只有由服务端创建的工作台和主题会话能加入。
-  const state = { routes: new Map(), policies: new Map(), tools: [], allowed: () => [], sections: [] }
+  const state = {
+    routes: new Map(), policies: new Map(), tools: [], allowed: () => [], sections: [],
+    formContextBySession: new Map(),
+  }
   const sessions = new Map()
   const port = createDshHostPort(ctx, state)
   const domain = createDemoDomain()
@@ -88,6 +92,7 @@ export function apply(ctx) {
     stopped = true
     state.policies.clear()
     sessions.clear()
+    state.formContextBySession.clear()
     navigation?.dispose()
     void dispose?.()
   }
@@ -226,7 +231,11 @@ export function apply(ctx) {
         description: spec.description,
         parameters: spec.parameters,
         output: { schema: RESULT_SCHEMA, render },
-        execute: async (args, exec) => normalizeResult(await spec.execute(args, exec)),
+        execute: async (args, exec) => {
+          const contextRef = isFormTool(spec.name) ? state.formContextBySession.get(sessionId) : undefined
+          const runtimeExec = contextRef ? { ...exec, contextRef, messageId: contextRef } : exec
+          return normalizeResult(await spec.execute(args, runtimeExec))
+        },
       }), `agenticui.tool.${spec.name}`)
     }
     if (navigation && allowed.includes('ticket_open')) {
@@ -256,6 +265,76 @@ export function apply(ctx) {
       )
     }
   })
+
+  // DSH 0.2.0-rc.2 的原生发送在入队时没有可挂载引用的钩子；消息到达 pre-step 时再消费
+  // 工作区显式“引用当前表单”，并把它绑定到该消息 ID。普通消息不猜测最近一次读取。
+  ctx.on('agent/pre-step', async ({ agent, signal }, next) => {
+    const decision = await next()
+    const sessionId = agent?.session?.id
+    if (!sessionId) return decision
+    if (!state.policies.has(sessionId) || decision?.kind !== 'enter' || signal?.aborted) {
+      state.formContextBySession.delete(sessionId)
+      return decision
+    }
+    const direct = decision.messages.filter(isDirectUserMessage)
+    if (!direct.length) {
+      state.formContextBySession.delete(sessionId)
+      return decision
+    }
+    const target = direct[direct.length - 1]
+    const messageId = String(target.id)
+    let formText = ''
+    try {
+      if (!host) return decision
+      await host.consumeFormReference(sessionId, messageId)
+      if (signal?.aborted) {
+        state.formContextBySession.delete(sessionId)
+        return decision
+      }
+      formText = host.formPromptFor(sessionId, { messageId })
+    } catch (error) {
+      logger?.warn?.(`agenticui: 表单上下文准备失败：${String(error?.message ?? error)}`)
+    }
+    if (!formText || signal?.aborted) {
+      state.formContextBySession.delete(sessionId)
+      return decision
+    }
+    state.formContextBySession.set(sessionId, messageId)
+    const messages = []
+    for (const message of decision.messages) {
+      messages.push(message)
+      if (message === target) messages.push(formContextMessage(formText))
+    }
+    return { ...decision, messages }
+  })
+}
+
+function isFormTool(name) {
+  return name === FORM_TOOLS.getValues || name === FORM_TOOLS.propose
+}
+
+function isDirectUserMessage(message) {
+  return message?.role === 'user' && (message.source?.kind === 'user' || message.source?.kind === 'user-rpc')
+}
+
+function formContextMessage(text) {
+  const source = {
+    kind: 'agenticui-form',
+    form: 'snapshot',
+    sections: [{ name: 'agenticui-form', text }],
+  }
+  return freezeDeep({
+    id: randomUUID(),
+    role: 'user',
+    content: [{ type: 'text', text }],
+    source,
+  })
+}
+
+function freezeDeep(value) {
+  if (value === null || typeof value !== 'object') return value
+  for (const item of Object.values(value)) freezeDeep(item)
+  return Object.freeze(value)
 }
 
 async function createDemoSession(ctx, logger, state, mode, queries, title) {

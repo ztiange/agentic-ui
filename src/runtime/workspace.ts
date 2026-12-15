@@ -9,8 +9,35 @@ import { AgenticError, CODES, EVENTS } from '../protocol.ts'
 import { available, checkDraft, checkStamp, executeForm, stale, writable,
   type Page, type Pending, type Snapshot, type Submit, type SubmissionResult } from './forms.ts'
 import { publicSurfaceOf } from './catalog.ts'
+import { descriptorFor, escapePointerSegment, parsePointer, pathIsCovered, pointerStartsWith } from '../form/core.ts'
+import type {
+  FormDescriptor, FormEditingState, FormProposalView, JSONObject, PatchOp, ProposalItem, ProposalResult,
+} from '../form/types.ts'
 
 type Proposal = { proposalId: string, payload: Fields }
+export type FormBindingState = {
+  bindingId: string
+  connectionId: string
+  instanceId: string
+  descriptor: FormDescriptor
+  registeredAt: number
+}
+export type FormProposalRecord = {
+  proposalId: string
+  bindingId: string
+  instanceId: string
+  snapshotId: string
+  requestedChanges: PatchOp[]
+  effectChanges: PatchOp[]
+  changes: PatchOp[]
+  paths: string[]
+  candidate: JSONObject
+  items: ProposalItem[]
+  conflicts: string[]
+  createdAt: number
+  sequence?: number
+  review?: { id: string, current: JSONObject, expiresAt: number }
+}
 type Access = (tool: Tool) => Promise<SessionPolicy>
 type Emit = (event: Fields) => void
 export type SavedDraft = Snapshot & { toolId: string, args: Fields, entryRef?: string, targetRef?: string, revision?: string, draft: Fields }
@@ -75,9 +102,15 @@ export function createWorkspace(actorId: string, now: () => number, emit: Emit,
   let preview: Page | undefined
   let draft: Fields = {}
   let proposal: Proposal | undefined
+  let formBinding: FormBindingState | undefined
+  let collaborationStarted = false
+  let formProposal: FormProposalRecord | undefined
+  let latestProposalSequence = 0
+  let formProposalEpoch = 0
   let pending: Pending | undefined
   let actionPolicy: readonly string[] | undefined
   let generation = 0
+  let instanceId = randomUUID()
   let draftVersion = 0
   const receipts = new Map<string, { tool: Tool, request: Submit, result: SubmissionResult }>()
   const presentations = new Map<string, PresentationSnapshot>()
@@ -86,9 +119,74 @@ export function createWorkspace(actorId: string, now: () => number, emit: Emit,
 
   function reset() {
     main = preview = pending = proposal = undefined
+    formBinding = formProposal = undefined
+    collaborationStarted = false
+    latestProposalSequence = 0
+    formProposalEpoch++
     draft = {}
     generation++
+    instanceId = randomUUID()
     draftVersion = 0
+  }
+
+  function migratedForm() {
+    return main?.tool.surface?.kind === 'form' && main.tool.surface.readable !== undefined
+  }
+
+  function legacyDraftBlocked() {
+    return collaborationStarted || (formBinding !== undefined && formBinding.instanceId === instanceId) || migratedForm()
+  }
+
+  function legacyDraftMessage() {
+    return migratedForm()
+      ? '当前表单使用表单协作接口，请使用 form_propose 处理建议'
+      : '当前表单已通过新的协作接口绑定，请使用 form_propose 处理建议'
+  }
+
+  function effectiveDescriptor(form: Form, policy: SessionPolicy, page: Page | undefined = main): FormDescriptor {
+    const actions = page ? available(page, policy) : []
+    const writableNames = new Set(writable(form, actions))
+    const readable = (form.readable ?? []).filter(path => {
+      const segments = parsePointer(path)
+      return segments.length > 0 && writableNames.has(segments[0])
+    })
+    const declared = form.suggestible ?? form.agentFields.map(name => '/' + escapePointerSegment(name))
+    const suggestible = declared.filter(path => pathIsCovered(readable, path) &&
+      writableNames.has(parsePointer(path)[0]))
+    const dependencies = Object.fromEntries(Object.entries(form.dependencies ?? {})
+      .filter(([target]) => pathIsCovered(readable, target) && writableNames.has(parsePointer(target)[0]))
+      .map(([target, deps]) => [target, deps.filter(dep => pathIsCovered(readable, dep))]))
+    return descriptorFor({
+      id: form.id, title: form.title, fields: form.fields.fields,
+      readable, suggestible, dependencies,
+    })
+  }
+
+  function publicProposal(record: FormProposalRecord): FormProposalView {
+    return {
+      proposalId: record.proposalId,
+      bindingId: record.bindingId,
+      changes: structuredClone(record.changes),
+      paths: record.paths.slice(),
+      items: structuredClone(record.items),
+      conflicts: record.conflicts.slice(),
+      createdAt: record.createdAt,
+      ...(record.review ? { reviewId: record.review.id } : {}),
+    }
+  }
+
+  function editingOf(surface: Form, policy: SessionPolicy): FormEditingState {
+    if (surface.readable === undefined) return { supported: false, instanceId, ready: false }
+    const active = formBinding?.instanceId === instanceId ? formBinding : undefined
+    const descriptor = active?.descriptor ?? effectiveDescriptor(surface, policy)
+    const activeProposal = active && formProposal?.bindingId === active.bindingId ? formProposal : undefined
+    return {
+      supported: true,
+      instanceId,
+      ready: !!active,
+      ...(active ? { bindingId: active.bindingId, descriptor } : { descriptor }),
+      ...(activeProposal ? { proposal: publicProposal(activeProposal) } : {}),
+    }
   }
 
   function prunePresentations() {
@@ -175,6 +273,8 @@ export function createWorkspace(actorId: string, now: () => number, emit: Emit,
       preview: page === preview,
       ...(surface.kind === 'form' ? { form: {
         generation, draftVersion, canDiscard: !restrictedEntry, draft: structuredClone(draft), proposal: structuredClone(proposal),
+        instanceId,
+        editing: editingOf(surface, policy),
         writable: writable(surface, actions),
         actions: actions.map(a => ({ ...a, label: surface.actions.find(item => item.id === a.actionId)!.label })),
       } } : {}),
@@ -195,7 +295,8 @@ export function createWorkspace(actorId: string, now: () => number, emit: Emit,
     if (!prior || surface?.kind !== 'form') return
     generation = Math.max(generation, prior.generation + 1)
     if (prior.toolId !== page.tool.id || prior.targetRef !== page.binding?.targetRef ||
-        prior.entryRef !== page.entryRef || !isDeepStrictEqual(prior.args, page.args)) return
+        prior.entryRef !== page.entryRef || !isDeepStrictEqual(prior.args, page.args) ||
+        prior.revision !== page.binding?.revision || surface.readable !== undefined) return
     const keys = writable(surface, available(page, policy))
     draft = Object.fromEntries(Object.entries(prior.draft).filter(([key]) => keys.includes(key)))
     draftVersion = prior.draftVersion
@@ -207,6 +308,28 @@ export function createWorkspace(actorId: string, now: () => number, emit: Emit,
     try {
       const page = await read(prior.tool, prior.args, actorId, access, prior.entryRef)
       const policy = await access(page.tool)
+      const sameTarget = prior.tool.surface?.kind === 'form' && page.tool.surface?.kind === 'form' &&
+        prior.tool.id === page.tool.id && prior.entryRef === page.entryRef &&
+        isDeepStrictEqual(prior.args, page.args) && prior.binding?.targetRef === page.binding?.targetRef
+      if (sameTarget && formBinding?.instanceId === instanceId) {
+        const priorBinding = prior.binding
+        const priorActions = actionPolicy
+        const priorDescriptor = formBinding.descriptor
+        const changed = !isDeepStrictEqual(priorBinding, page.binding) ||
+          !isDeepStrictEqual(priorActions, policy.actions)
+        main = page
+        actionPolicy = policy.actions?.slice()
+        if (page.tool.surface?.kind !== 'form') stale()
+        const descriptor = effectiveDescriptor(page.tool.surface, policy, page)
+        formBinding = { ...formBinding, descriptor }
+        const invalidated = changed || !isDeepStrictEqual(priorDescriptor, descriptor)
+        if (invalidated) pending = undefined
+        if (invalidated) formProposal = undefined
+        else if (formProposal) formProposal = { ...formProposal, bindingId: formBinding.bindingId }
+        if (invalidated) formProposalEpoch++
+        if (invalidated) emit({ kind: EVENTS.changed })
+        return { page, policy }
+      }
       if (page.binding?.targetRef !== prior.binding?.targetRef) {
         reset()
         emit({ kind: EVENTS.changed })
@@ -233,6 +356,7 @@ export function createWorkspace(actorId: string, now: () => number, emit: Emit,
     return page.tool.surface
   }
   async function propose(stamp: Snapshot, patch: Fields, access: Access) {
+    if (legacyDraftBlocked()) stale(legacyDraftMessage())
     checkStamp({ generation, draftVersion }, stamp)
     const { page, policy } = await refresh(access)
     const payload = checkDraft(formOf(page), patch, available(page, policy), true)
@@ -250,6 +374,11 @@ export function createWorkspace(actorId: string, now: () => number, emit: Emit,
       : withPresentation
     if (scope) restrictedEntry = !!scope.entryRef
     if (patch !== undefined && tool.surface?.kind !== 'form') throw new AgenticError(400, CODES.noDraft, '此工具不收草稿')
+    const migratedTarget = tool.surface?.kind === 'form' && tool.surface.readable !== undefined
+    if (patch !== undefined && (legacyDraftBlocked() || migratedTarget)) {
+      throw new AgenticError(409, CODES.staleWorkspace,
+        migratedTarget ? '当前表单使用表单协作接口，请使用 form_propose 处理建议' : legacyDraftMessage())
+    }
     if (patch !== undefined && stamp) checkStamp({ generation, draftVersion }, stamp)
     let same = main?.tool === tool && isDeepStrictEqual(args, main.args)
     if (!scope && !same && main?.tool === tool && main.entryRef) {
@@ -289,6 +418,7 @@ export function createWorkspace(actorId: string, now: () => number, emit: Emit,
   }
 
   async function update(stamp: Snapshot, fields: Fields, access: Access) {
+    if (legacyDraftBlocked()) stale(legacyDraftMessage())
     checkStamp({ generation, draftVersion }, stamp)
     const { page, policy } = await refresh(access)
     draft = checkDraft(formOf(page), fields, available(page, policy))
@@ -299,6 +429,7 @@ export function createWorkspace(actorId: string, now: () => number, emit: Emit,
   }
 
   async function settle(proposalId: string, outcome: string, access: Access) {
+    if (legacyDraftBlocked()) stale(legacyDraftMessage())
     if (!proposal || proposalId !== proposal.proposalId || !['accepted','dismissed'].includes(outcome)) stale()
     const { page, policy } = await refresh(access)
     if (outcome === 'accepted') {
@@ -338,6 +469,34 @@ export function createWorkspace(actorId: string, now: () => number, emit: Emit,
     if (next.result.state === 'committed') {
       receipts.set(request.submissionId, { tool: page.tool, request: structuredClone(request), result: structuredClone(next.result) })
       if (receipts.size > 100) receipts.delete(receipts.keys().next().value!)
+      if (formBinding?.instanceId === instanceId) {
+        const binding = formBinding
+        try {
+          const latest = await read(page.tool, page.args, actorId, access, page.entryRef)
+          const latestPolicy = await access(latest.tool)
+          const sameTarget = latest.tool.id === page.tool.id && latest.entryRef === page.entryRef &&
+            latest.binding?.targetRef === page.binding?.targetRef && latest.tool.surface?.kind === 'form'
+          if (sameTarget && available(latest, latestPolicy).length > 0) {
+            main = latest
+            actionPolicy = latestPolicy.actions?.slice()
+            formBinding = { ...binding, descriptor: effectiveDescriptor(latest.tool.surface as Form, latestPolicy, latest) }
+            // 业务提交已经改变材料，采用旧建议前必须重新读取并生成。
+            formProposal = undefined
+            formProposalEpoch++
+            pending = undefined
+            emit({ kind: EVENTS.changed })
+            return next.result
+          }
+        } catch { /* 写入已成功；刷新失败时按办理结束清理，保留回执。 */ }
+        reset()
+        try {
+          main = await read(page.tool, page.args, actorId, access, page.entryRef)
+          actionPolicy = policy.actions?.slice()
+          if (main.binding?.targetRef !== page.binding?.targetRef) reset()
+        } catch { /* 提交已完成，刷新失败时保留回执并清空旧权限。 */ }
+        emit({ kind: EVENTS.committed, submissionId: request.submissionId, actionId: request.actionId })
+        return next.result
+      }
       reset()
       try {
         main = await read(page.tool, page.args, actorId, access, page.entryRef)
@@ -351,6 +510,158 @@ export function createWorkspace(actorId: string, now: () => number, emit: Emit,
 
   return {
     save, reset, invoke, propose, update, settle, submit,
+    get formInstanceId() { return instanceId },
+    get activeFormBinding() { return formBinding },
+    get activeFormProposal() { return formProposal },
+    async bindForm(input: {
+      bindingId: string, connectionId: string, descriptor: FormDescriptor,
+    }, access: Access) {
+      if (!main || main.tool.surface?.kind !== 'form') {
+        throw new AgenticError(409, CODES.staleWorkspace, '当前没有可绑定的表单')
+      }
+      const form = main.tool.surface
+      if (form.readable === undefined) {
+        throw new AgenticError(400, CODES.badPlugin, '该表单未声明协作读取范围')
+      }
+      const policy = await access(main.tool)
+      if (input.descriptor.id !== form.id) {
+        throw new AgenticError(400, CODES.badDraft, '表单描述与当前界面不一致')
+      }
+      const descriptor = effectiveDescriptor(form, policy, main)
+      formBinding = {
+        bindingId: input.bindingId,
+        connectionId: input.connectionId,
+        instanceId,
+        descriptor,
+        registeredAt: now(),
+      }
+      collaborationStarted = true
+      formProposal = undefined
+      latestProposalSequence = 0
+      formProposalEpoch++
+      proposal = undefined
+      emit({ kind: EVENTS.changed })
+      return {
+        bindingId: input.bindingId,
+        instanceId,
+        descriptor: structuredClone(descriptor),
+      }
+    },
+    async unbindForm(input: { bindingId: string, connectionId?: string }, access?: Access): Promise<boolean> {
+      if (!formBinding || formBinding.bindingId !== input.bindingId ||
+          (input.connectionId !== undefined && formBinding.connectionId !== input.connectionId)) return false
+      if (access && main) await access(main.tool)
+      formBinding = undefined
+      formProposal = undefined
+      formProposalEpoch++
+      emit({ kind: EVENTS.changed })
+      return true
+    },
+    async formBindingTarget(access: Access) {
+      const { page, policy } = await refresh(access)
+      const form = page.tool.surface
+      if (form?.kind !== 'form') throw new AgenticError(409, CODES.staleWorkspace, '当前没有可绑定的表单')
+      if (page.binding?.targetRef !== main?.binding?.targetRef) stale()
+      return {
+        form, page, policy,
+        offers: available(page, policy),
+        generation,
+        instanceId,
+        proposalEpoch: formProposalEpoch,
+      }
+    },
+    async formEditContext(access: Access) {
+      const target = await this.formBindingTarget(access)
+      if (!formBinding || formBinding.instanceId !== instanceId) {
+        throw new AgenticError(409, CODES.staleWorkspace, '表单尚未就绪或绑定已失效')
+      }
+      return { ...target, binding: formBinding }
+    },
+    async setFormProposal(input: {
+      bindingId: string, snapshotId: string, requestedChanges: PatchOp[], effectChanges: PatchOp[],
+      changes: PatchOp[], paths: string[], candidate: JSONObject,
+      items: ProposalItem[], conflicts: string[], createdAt: number, sequence?: number, proposalEpoch?: number,
+    }, access: Access) {
+      if (!main || main.tool.surface?.kind !== 'form' || !formBinding ||
+          formBinding.instanceId !== instanceId || formBinding.bindingId !== input.bindingId) stale()
+      await access(main.tool)
+      if (input.proposalEpoch !== undefined && input.proposalEpoch !== formProposalEpoch) {
+        stale('表单状态已变化，请重新生成建议')
+      }
+      if (input.sequence !== undefined) {
+        if (input.sequence < latestProposalSequence) stale('建议已被更新的建议替换')
+        latestProposalSequence = input.sequence
+      }
+      const record: FormProposalRecord = {
+        proposalId: randomUUID(),
+        ...input,
+        instanceId,
+        requestedChanges: structuredClone(input.requestedChanges),
+        effectChanges: structuredClone(input.effectChanges),
+        changes: structuredClone(input.changes),
+        candidate: structuredClone(input.candidate),
+        items: structuredClone(input.items),
+        paths: input.paths.slice(),
+        conflicts: input.conflicts.slice(),
+      }
+      formProposal = record
+      emit({ kind: EVENTS.changed })
+      return publicProposal(record)
+    },
+    async setFormReview(proposalId: string, input: { id: string, current: JSONObject, expiresAt: number }, access: Access) {
+      if (!formProposal || formProposal.proposalId !== proposalId) stale()
+      if (main) await access(main.tool)
+      formProposal.review = structuredClone(input)
+      emit({ kind: EVENTS.changed })
+      return publicProposal(formProposal)
+    },
+    async clearFormProposal(proposalId: string, access: Access) {
+      if (!formProposal || formProposal.proposalId !== proposalId) stale()
+      if (main) await access(main.tool)
+      formProposal = undefined
+      formProposalEpoch++
+      emit({ kind: EVENTS.changed })
+    },
+    async confirmationPlan(confirmationId: string, access: Access) {
+      if (!main) stale()
+      const { page, policy } = await refresh(access)
+      if (!pending || !confirmationId || pending.id !== confirmationId || pending.expiresAt <= now()) {
+        throw new AgenticError(409, CODES.confirmationInvalid, '确认已失效')
+      }
+      if (!formBinding || formBinding.instanceId !== instanceId) return { bound: false as const }
+      const offer = available(page, policy).find(item => item.actionId === pending!.request.actionId)
+      if (!offer) throw new AgenticError(403, CODES.actionNotOffered, '表单未授权此操作')
+      return {
+        bound: true as const,
+        bindingId: formBinding.bindingId,
+        connectionId: formBinding.connectionId,
+        actionId: pending.request.actionId,
+        writable: offer.writable.slice(),
+        fields: structuredClone(pending.request.fields),
+      }
+    },
+    async confirmWithFields(
+      confirmationId: string, fields: Fields, submissionId: string, access: Access,
+    ): Promise<SubmissionResult> {
+      if (!pending || !confirmationId || pending.id !== confirmationId || pending.expiresAt <= now()) {
+        throw new AgenticError(409, CODES.confirmationInvalid, '确认已失效')
+      }
+      if (!main) stale()
+      const approval = pending
+      const { page, policy } = await refresh(access)
+      if (!pending || pending.id !== confirmationId) throw new AgenticError(409, CODES.confirmationInvalid, '确认已失效')
+      const form = formOf(page)
+      const offer = available(page, policy).find(item => item.actionId === approval.request.actionId)
+      if (!offer) throw new AgenticError(403, CODES.actionNotOffered, '表单未授权此操作')
+      const current = checkDraft(form, fields, [offer], false)
+      const before = checkDraft(form, approval.request.fields, [offer], false)
+      if (isDeepStrictEqual(current, before)) return submit(approval.request, access, confirmationId)
+      pending = undefined
+      return submit({
+        generation, draftVersion, actionId: approval.request.actionId,
+        submissionId, fields: current,
+      }, access)
+    },
     restrictEntry() { restrictedEntry = true },
     get stamp() { return { generation, draftVersion } },
     get toolId() { return main?.tool.id },

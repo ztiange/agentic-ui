@@ -1,5 +1,6 @@
 /** 能力契约。业务端的引用只在服务端使用，能力无需了解会话宿主和任务。 */
 import type { Schema } from './schema.ts'
+import type { Path } from './form/types.ts'
 export type Fields = Record<string, unknown>
 type MaybePromise<T> = T | Promise<T>
 
@@ -84,6 +85,12 @@ export interface Form<D extends Fields = Fields> extends SurfaceBase<D> {
   kind: 'form'
   fields: Schema
   agentFields: readonly string[]
+  /** 新协作路径明确声明的可读路径；未声明的旧插件不会暴露未提交输入。 */
+  readable?: readonly Path[]
+  /** 可建议路径；缺省沿用 agentFields 的顶层字段。 */
+  suggestible?: readonly Path[]
+  /** 建议目标依赖字段，用于检测联动变化。 */
+  dependencies?: Readonly<Record<Path, readonly Path[]>>
   actions: readonly Action[]
 }
 export type Surface<D extends Fields = Fields> = View<D> | Form<D>

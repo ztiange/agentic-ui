@@ -1,6 +1,8 @@
 import type { TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { createRuntime, type Fields, type SessionRef, type WorkspacePort } from '../../src/index.ts'
+import {
+  createRuntime, type Application, type Fields, type SessionRef, type WorkspacePort,
+} from '../../src/index.ts'
 import { createTestHostPort, type TestHostPortOptions } from '../../src/testing/host.ts'
 import { createDemoDomain } from '../../workspace/compose.ts'
 import { mountTasks } from '../../workspace/tasks.ts'
@@ -27,9 +29,25 @@ export async function confirmable(ws: WorkspacePort) {
   assert.equal('credential' in result, false)
   return result.confirmationId
 }
-export function app(t: TestContext, options: TestHostPortOptions = {}, tasks = true) {
+export function legacyApplications(applications: readonly Application[]): Application[] {
+  return applications.map(application => ({
+    ...application,
+    capabilities: application.capabilities.map(capability => ({
+      ...capability,
+      tools: capability.tools.map(tool => {
+        const surface = tool.surface
+        if (surface?.kind !== 'form' || surface.readable === undefined) return tool
+        const { readable: _readable, suggestible: _suggestible, dependencies: _dependencies, ...legacy } = surface
+        return { ...tool, surface: legacy }
+      }),
+    })),
+  }))
+}
+
+function createApp(t: TestContext, options: TestHostPortOptions, tasks: boolean, legacy: boolean) {
   let time = Date.now()
-  const domain = createDemoDomain({ now: () => time })
+  const baseDomain = createDemoDomain({ now: () => time })
+  const domain = legacy ? { ...baseDomain, applications: legacyApplications(baseDomain.applications) } : baseDomain
   const host = createTestHostPort(options)
   const events: Fields[] = []
   const runtime = createRuntime({ ...domain, host, onEvent: event => events.push(event) })
@@ -59,4 +77,12 @@ export function app(t: TestContext, options: TestHostPortOptions = {}, tasks = t
   }
   return { host, runtime, events, domain, navigation, profile, free, direct, task, http,
     advance: (ms: number) => { time += ms } }
+}
+
+export function app(t: TestContext, options: TestHostPortOptions = {}, tasks = true) {
+  return createApp(t, options, tasks, false)
+}
+
+export function legacyApp(t: TestContext, options: TestHostPortOptions = {}, tasks = true) {
+  return createApp(t, options, tasks, true)
 }

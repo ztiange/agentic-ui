@@ -3,10 +3,14 @@ import test from 'node:test'
 import { CODES, createTaskDriver } from '../src/index.ts'
 import { createMockTickets } from '../workspace/mock-tickets.ts'
 import { createTicketsCapability } from '../capabilities/tickets/capability.ts'
-import { app, first, second, form, stamp, note, confirmable, triage, open } from './support/runtime.ts'
+import { app, legacyApp, first, second, form, stamp, note, confirmable, triage, open } from './support/runtime.ts'
+import { formRequest } from '../src/form/browser.ts'
+import type { FormEvent } from '../src/form/types.ts'
+import { connectBrowserForm, createFormHarness, createTicketFormHarness, waitFor } from './support/form.ts'
+import { createTicketEditorStore, createTicketFormAdapter } from '../capabilities/tickets/form.client.ts'
 
 test('任务 A、B 的入口和会话按作用域隔离，返回 A 保留草稿并重取授权', async t => {
-  const a = app(t)
+  const a = legacyApp(t)
   const A = await a.task(first)
   await A.ws.edit(await stamp(A.ws), { note: 'A 的草稿', decision: 'rejected' })
   const B = await a.task(second)
@@ -31,12 +35,37 @@ test('并发选中收敛为一条默认会话，两个待办各有一条', async
 })
 
 test('入口只允许业务服务决定，普通参数和另一张工单都不能替换', async t => {
-  const { ws, agent } = await app(t).task()
+  const { ws, agent } = await legacyApp(t).task()
   for (const args of [{ ticketId: 'T-1002' }, { entryRef: 'guess' }, { ticketId: 'T-1002', draft: { note: 'x' } }]) {
     assert.equal((await agent.invoke({ toolId: 'ticket_open', args })).state, 'rejected')
   }
   assert.equal((await ws.current())!.target.params.id, 'T-1001')
   assert.equal((await agent.invoke({ toolId: 'ticket_open', args: { draft: { note: '建议' } } })).state, 'proposed')
+  assert.deepEqual((await form(ws)).draft, {})
+})
+
+test('迁移表单在打开前、打开后都拒绝旧 draft 参数与旧建议接口', async t => {
+  const a = app(t)
+  const { ref, ws, agent } = await a.free()
+  const specs = a.runtime.toolSpecs(ref.sessionId)
+  assert.ok(specs.some(spec => spec.name === 'form_get_values'))
+  assert.ok(specs.some(spec => spec.name === 'form_propose'))
+  assert.equal(Object.hasOwn(specs.find(spec => spec.name === 'ticket_open')!.parameters.properties, 'draft'), false)
+  const rejected = await agent.invoke({ toolId: 'ticket_open', args: { ...open.args, draft: { note: '建议' } } })
+  assert.equal(rejected.state, 'rejected')
+  assert.equal(rejected.code, CODES.staleWorkspace)
+  assert.match(rejected.reason, /form_propose/)
+  assert.equal(await ws.current(), null)
+
+  assert.equal((await agent.invoke(open)).state, 'dispatched')
+  const initial = await stamp(ws)
+  await assert.rejects(agent.propose(initial.generation, initial.draftVersion, { note: '助手建议' }), {
+    code: CODES.staleWorkspace,
+  })
+  await assert.rejects(ws.edit(initial, { note: '人工填写' }), { code: CODES.staleWorkspace })
+  const boundRejected = await agent.invoke({ toolId: 'ticket_open', args: { draft: { note: '建议' } } })
+  assert.equal(boundRejected.state, 'rejected')
+  assert.equal(boundRejected.code, CODES.staleWorkspace)
   assert.deepEqual((await form(ws)).draft, {})
 })
 
@@ -61,7 +90,7 @@ test('待办入口无效、无路由或已办结时拒绝进入，空列表结�
 })
 
 test('Agent 只能提议白名单字段，采用、忽略及编辑使旧建议失效', async t => {
-  const { ws, agent } = await app(t).task()
+  const { ws, agent } = await legacyApp(t).task()
   const initial = await stamp(ws)
   for (const patch of [{ decision: 'accepted' }, { id: 'T-1001' }, { note: '' }, {}]) {
     await assert.rejects(agent.propose(initial.generation, initial.draftVersion, patch))
@@ -103,7 +132,7 @@ test('并发重复提交只写入一次，换材料不能重用提交编号', as
 
 for (const cause of ['编辑','过期','重新进入','业务版本变化','其他会话确认'] as const) {
   test('一次性确认失效条件 · ' + cause, async t => {
-    const a = app(t)
+    const a = legacyApp(t)
     const { ws } = await a.task()
     const id = await confirmable(ws)
     if (cause === '编辑') await ws.edit(await stamp(ws), { note: '调整' })
@@ -133,7 +162,7 @@ test('确认只继续同一提交，回执可以查询但确认句柄不能重�
 
 test('宿主按动作收窄权限，确认前撤权同样生效', async t => {
   let actions = ['triage', 'addNote']
-  const a = app(t, { policyFor: () => ({ tools: 'all', actions }) })
+  const a = legacyApp(t, { policyFor: () => ({ tools: 'all', actions }) })
   const { ws } = await a.task()
   await ws.edit(await stamp(ws), { note: '保留', decision: 'accepted' })
   const id = await confirmable(ws)
@@ -145,7 +174,7 @@ test('宿主按动作收窄权限，确认前撤权同样生效', async t => {
 })
 
 test('有草稿时不能用另一工单替换，显式放弃后才可切换', async t => {
-  const { agent, ws } = await app(t).direct()
+  const { agent, ws } = await legacyApp(t).direct()
   const original = await stamp(ws)
   await ws.edit(original, { note: '暂存' })
   const other = { ...open, args: { ticketId: 'T-1002' } }
@@ -158,7 +187,7 @@ test('有草稿时不能用另一工单替换，显式放弃后才可切换', as
 })
 
 test('工具的建议在排队时发生人工编辑，拒绝迟到建议', async t => {
-  const { ws, agent } = await app(t).direct()
+  const { ws, agent } = await legacyApp(t).direct()
   const editing = ws.edit(await stamp(ws), { note: '人工' })
   const late = agent.invoke({ ...open, args: { ...open.args, draft: { note: '迟到' } } })
   await editing
@@ -178,7 +207,7 @@ test('同一提交在等待确认时重试，返回原句柄', async t => {
 })
 
 test('绑定任务时可明确提供与入口一致的工单编号，保留已保存草稿', async t => {
-  const { ws, agent } = await app(t).task()
+  const { ws, agent } = await legacyApp(t).task()
   await ws.edit(await stamp(ws), { note: '保留' })
   assert.equal((await agent.invoke(open)).state, 'dispatched')
   const page = await form(ws)
@@ -219,7 +248,7 @@ test('主题入口重读被拒后，原会话不能降级为普通办理入口',
 })
 
 test('无绑定的业务表单只能展示，既不接受建议也不能提交', async t => {
-  const a = app(t)
+  const a = legacyApp(t)
   const tool = a.domain.applications.flatMap(app => app.capabilities).find(p => p.id === 'tickets')!.tools[0]
   const original = tool.resolver.resolve
   tool.resolver.resolve = async (input, ctx) => ({ data: (await original(input, ctx)).data })
@@ -246,4 +275,176 @@ test('业务端发放的凭据不能换人、换材料或跨入口使用', async
   assert.equal((await tickets.write({ decision: 'rejected' }, confirmed)).state, 'rejected')
   assert.equal((await tickets.write(input, confirmed)).state, 'rejected')
   assert.equal((await tasks.detail(first)).state, 'pending')
+})
+
+function deferred() {
+  let resolve!: () => void
+  const promise = new Promise<void>(ok => { resolve = ok })
+  return { promise, resolve }
+}
+
+test('F09：重置更换绑定并作废旧建议、旧请求与在途回执，关闭后明确失败', async t => {
+  let listener: ((event: FormEvent) => void) | undefined
+  let holdRead = false
+  let readStarted = false
+  const gate = deferred()
+  const h = await createFormHarness(t, {
+    subscribe(next) {
+      listener = next
+      return () => { if (listener === next) listener = undefined }
+    },
+    adapter: {
+      beforeRead() {
+        if (!holdRead) return
+        readStarted = true
+        return gate.promise
+      },
+    },
+  })
+  await h.capture('msg-reset')
+  const proposed = await h.toolCall('form_propose', { changes: { note: '旧绑定建议' } }, 'msg-reset')
+  assert.equal(proposed.status, 'ok')
+  const view = (await h.current())?.editing?.proposal
+  assert.ok(view)
+  const oldBindingId = h.mount.bindingId!
+  assert.ok(oldBindingId)
+  assert.ok(listener, '挂载时应注册重置订阅')
+
+  holdRead = true
+  const oldRead = assert.rejects(
+    h.runtime.agentFor(h.ref).getValues(),
+    (error: any) => [CODES.formUnavailable, CODES.staleWorkspace].includes(error.code),
+  )
+  await waitFor(() => readStarted, '旧绑定的读取进入等待')
+  listener({ bindingId: oldBindingId, type: 'reset' })
+  await waitFor(async () => {
+    const current = await h.current()
+    return h.mount.bindingId !== oldBindingId && current?.editing?.ready === true &&
+      current.editing.bindingId === h.mount.bindingId && current.editing.proposal === undefined
+  }, '重置后新绑定就绪')
+  await oldRead
+  gate.resolve()
+  await assert.rejects(
+    formRequest('forms/apply', h.sessionId, {
+      bindingId: oldBindingId,
+      connectionId: h.client.connectionId,
+      proposalId: view.proposalId,
+    }, { prefix: h.url + '/agentic' }),
+    /失效|绑定|建议/,
+  )
+  const fresh = await h.runtime.agentFor(h.ref).getValues()
+  assert.equal(fresh.note, h.adapter.store.values.note)
+  assert.equal(h.adapter.store.values.note, '原始备注')
+
+  listener({ bindingId: h.mount.bindingId!, type: 'dispose' })
+  await waitFor(async () => (await h.current())?.editing?.ready === false, '关闭后解除绑定')
+  assert.equal(await h.client.capture('after-dispose'), null)
+  await assert.rejects(h.runtime.agentFor(h.ref).getValues(), (error: any) =>
+    [CODES.formUnavailable, CODES.staleWorkspace].includes(error.code))
+})
+
+test('F09：重开同一对象产生新实例，旧建议不能继续读取或写入', async t => {
+  const h = await createTicketFormHarness(t)
+  h.store.note = '待核实'
+  h.store.decision = 'rejected'
+  await h.capture('msg-reopen')
+  const proposed = await h.toolCall('form_propose', { changes: { note: '旧实例建议' } }, 'msg-reopen')
+  assert.equal(proposed.status, 'ok')
+  const before = await h.current()
+  assert.ok(before?.editing?.proposal)
+  const oldInstance = before.editing.instanceId
+  const oldProposal = before.editing.proposal.proposalId
+  const reopened = await h.agent.invoke({ toolId: 'ticket_open', args: { ticketId: 'T-1001' } })
+  assert.equal(reopened.state, 'dispatched')
+  const after = await h.current()
+  assert.notEqual(after?.editing?.instanceId, oldInstance)
+  assert.equal(after?.editing?.proposal, undefined)
+  assert.equal(after?.editing?.ready, false)
+  await assert.rejects(h.request('apply', { proposalId: oldProposal }), /失效|绑定|就绪|建议/)
+  assert.equal(h.store.note, '待核实')
+  assert.equal(h.adapter.describe().id, 'ticket.detail')
+
+  const newEvent = { ...(await h.ws.current()), sessionId: h.sessionId }
+  const newStore = createTicketEditorStore({ note: '重新打开', decision: 'accepted' })
+  const second = await connectBrowserForm({
+    t,
+    url: h.url,
+    sessionId: h.sessionId,
+    initialEvent: newEvent,
+    descriptor: h.descriptor,
+    ready: async () => (await h.ws.current())?.form?.editing?.ready === true,
+    createAdapter: mount => createTicketFormAdapter(newStore, { bindingId: () => mount.bindingId }),
+  })
+  const captured = await second.client.capture('new-instance')
+  assert.ok(captured)
+  const current = (await h.ws.current())?.form?.editing
+  assert.equal(current?.bindingId, second.mount.bindingId)
+  assert.notEqual(current?.instanceId, oldInstance)
+  assert.equal(current?.ready, true)
+  assert.equal(current?.proposal, undefined)
+  assert.equal(newStore.note, '重新打开')
+  assert.equal(newStore.decision, 'accepted')
+})
+
+test('F09/F13：保存备注部分提交后保留绑定、实例与分诊选择，不办结任务', async t => {
+  const h = await createTicketFormHarness(t, { open: 'task' })
+  h.store.note = '保存的备注'
+  h.store.decision = 'accepted'
+  await h.capture('msg-partial')
+  const proposed = await h.toolCall('form_propose', { changes: { note: '尚未采用的建议' } }, 'msg-partial')
+  assert.equal(proposed.status, 'ok')
+  const oldProposal = (await h.current())?.editing?.proposal?.proposalId
+  assert.ok(oldProposal)
+  const before = await h.current()
+  assert.ok(before)
+  const submitted = await h.ws.submit({
+    generation: before.generation,
+    draftVersion: before.draftVersion,
+    actionId: 'addNote',
+    fields: { note: '保存的备注' },
+    submissionId: 'partial-note-1',
+  })
+  assert.equal(submitted.state, 'committed')
+  const after = await h.current()
+  assert.equal(after?.editing?.instanceId, before.editing?.instanceId)
+  assert.equal(after?.editing?.bindingId, before.editing?.bindingId)
+  assert.equal(after?.editing?.ready, true)
+  assert.equal(after?.editing?.proposal, undefined)
+  assert.equal(h.store.note, '保存的备注')
+  assert.equal(h.store.decision, 'accepted')
+  const page = await h.ws.current()
+  assert.deepEqual(page?.target.params.notes, ['保存的备注'])
+  assert.equal(page?.target.params.state, 'pending')
+  await assert.rejects(h.request('apply', { proposalId: oldProposal }), /失效|建议/)
+  const fresh = await h.runtime.agentFor(h.ref).getValues()
+  assert.deepEqual(fresh, { note: '保存的备注', decision: 'accepted' })
+})
+
+test('F09：确认前由浏览器重读最新材料，发现变化则旧确认失效并重新提交摘要', async t => {
+  const h = await createTicketFormHarness(t, { open: 'task' })
+  h.store.note = '旧备注'
+  h.store.decision = 'rejected'
+  const before = await h.current()
+  assert.ok(before)
+  const preview = await h.ws.submit({
+    generation: before.generation,
+    draftVersion: before.draftVersion,
+    actionId: 'triage',
+    fields: { note: '旧备注', decision: 'rejected' },
+    submissionId: 'triage-before-change',
+  })
+  assert.equal(preview.state, 'pending')
+  assert.match(preview.summary, /退回/)
+
+  h.store.note = '新备注'
+  h.store.decision = 'accepted'
+  const changed = await h.ws.confirm(preview.confirmationId)
+  assert.equal(changed.state, 'pending')
+  assert.notEqual(changed.confirmationId, preview.confirmationId)
+  assert.match(changed.summary, /受理/)
+  assert.doesNotMatch(changed.summary, /退回/)
+  assert.equal((await h.ws.current())?.target.params.state, 'pending')
+  const committed = await h.ws.confirm(changed.confirmationId)
+  assert.equal(committed.state, 'committed')
+  assert.equal((await h.ws.current())?.target.params.state, 'accepted')
 })

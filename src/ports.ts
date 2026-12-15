@@ -58,8 +58,17 @@ export interface ToolsPort {
 export interface PromptSection {
   name: string
   order: number
+  /** 宿主在模型生成前可等待的准备步骤；跨端等待不能占用会话串行队列。 */
+  prepare?: (context: PromptContext) => void | Promise<void>
   /** 同步渲染；宿主负责把上下文映射成 sessionId */
-  text: (context: { sessionId: string | null }) => string
+  text: (context: PromptContext) => string
+}
+
+export interface PromptContext {
+  sessionId: string | null
+  /** 当前消息或请求的可靠关联标识。 */
+  contextRef?: string
+  messageId?: string
 }
 
 export interface PromptPort {

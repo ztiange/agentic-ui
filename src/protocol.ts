@@ -1,10 +1,23 @@
 /** v4 只处理会话与工作区，待办导航由宿主按需挂载。 */
 export const PROTOCOL_VERSION = 4
+/** 可选表单协作能力，不改变 v4 基础协议与旧路由语义。 */
+export const FORM_EDITING_CAPABILITY = 1
 
 export const ROUTE_PATHS = Object.freeze({
   status: 'status', surfaces: 'surfaces', events: 'events', navigateAck: 'navigate/ack',
   selection: 'selection', workspace: 'workspace', edit: 'edit', proposalsSettle: 'proposals/settle',
   submit: 'submit', confirm: 'confirm', back: 'back', discard: 'discard',
+})
+
+/** 表单协作的独立路由，与 v4 路由表分开协商。 */
+export const FORM_ROUTE_PATHS = Object.freeze({
+  bind: 'forms/bind',
+  unbind: 'forms/unbind',
+  capture: 'forms/capture',
+  reference: 'forms/reference',
+  response: 'forms/response',
+  apply: 'forms/apply',
+  dismiss: 'forms/dismiss',
 })
 
 export function routesOf(prefix: string) {
@@ -91,6 +104,12 @@ export const CODES = Object.freeze({
   domainError: 'domain-error',
   /** 应用或能力定义的形状不合法（装配期） */
   badPlugin: 'bad-plugin',
+  /** 表单未绑定、页面已断开或跨端响应超时 */
+  formUnavailable: 'form-unavailable',
+  /** 表单适配器拒绝本次读取、校验或写入 */
+  formRejected: 'form-rejected',
+  /** 当前表单内容与用户核对的值不一致 */
+  formConflict: 'form-conflict',
 })
 
 /**

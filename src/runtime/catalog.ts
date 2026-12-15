@@ -7,6 +7,7 @@ import {
 import type { Schema } from '../schema.ts'
 import { AgenticError, CODES } from '../protocol.ts'
 import { jsonSchemaOf, validateFieldList, SELECTION_MAX } from '../registry.ts'
+import { isFieldPath, parsePointer, pathIsCovered, pointerOf } from '../form/core.ts'
 
 function invalid(message: string): never {
   throw new AgenticError(500, CODES.badPlugin, message)
@@ -23,6 +24,61 @@ function checkForm(form: Form) {
   const names = new Set(form.fields.fields.map(field => field.name))
   if (!Array.isArray(form.agentFields) || form.agentFields.some(f => !names.has(f)) ||
       new Set(form.agentFields).size !== form.agentFields.length) invalid(form.id + ' 可建议字段无效')
+  if (form.readable !== undefined) {
+    if (!Array.isArray(form.readable)) invalid(form.id + ' 可读路径必须是数组')
+    const seen = new Set<string>()
+    for (const path of form.readable) {
+      let parsed: readonly string[]
+      try { parsed = parsePointer(path) } catch { invalid(form.id + ' 可读路径非法：' + String(path)) }
+      if (!parsed.length || path === '' || !isFieldPath(form.fields.fields, path)) {
+        invalid(form.id + ' 可读路径未在字段声明中：' + String(path))
+      }
+      if (seen.has(pointerOf(parsed))) invalid(form.id + ' 可读路径重复：' + path)
+      seen.add(pointerOf(parsed))
+    }
+    if (form.suggestible !== undefined) {
+      if (!Array.isArray(form.suggestible)) invalid(form.id + ' 可建议路径必须是数组')
+      const suggested = new Set<string>()
+      for (const path of form.suggestible) {
+        let parsed: readonly string[]
+        try { parsed = parsePointer(path) } catch { invalid(form.id + ' 可建议路径非法：' + String(path)) }
+        if (!parsed.length || path === '' || !isFieldPath(form.fields.fields, path)) {
+          invalid(form.id + ' 可建议路径未在字段声明中：' + String(path))
+        }
+        if (!pathIsCovered(form.readable, path)) invalid(form.id + ' 可建议路径超出可读范围：' + path)
+        if (suggested.has(pointerOf(parsed))) invalid(form.id + ' 可建议路径重复：' + path)
+        suggested.add(pointerOf(parsed))
+      }
+    }
+    if (form.dependencies !== undefined) {
+      if (!form.dependencies || typeof form.dependencies !== 'object' || Array.isArray(form.dependencies)) {
+        invalid(form.id + ' 依赖声明必须是对象')
+      }
+      for (const [target, dependencies] of Object.entries(form.dependencies)) {
+        let parsedTarget: readonly string[]
+        try { parsedTarget = parsePointer(target) } catch { invalid(form.id + ' 依赖目标路径非法：' + target) }
+        if (!parsedTarget.length || !isFieldPath(form.fields.fields, target)) {
+          invalid(form.id + ' 依赖目标未在字段声明中：' + target)
+        }
+        if (!pathIsCovered(form.readable, target)) invalid(form.id + ' 依赖目标超出可读范围：' + target)
+        if (!Array.isArray(dependencies)) invalid(form.id + ' 依赖列表必须是数组：' + target)
+        for (const dependency of dependencies) {
+          let parsedDependency: readonly string[]
+          try { parsedDependency = parsePointer(dependency) } catch {
+            invalid(form.id + ' 依赖字段路径非法：' + String(dependency))
+          }
+          if (!parsedDependency.length || !isFieldPath(form.fields.fields, dependency)) {
+            invalid(form.id + ' 依赖字段未在字段声明中：' + String(dependency))
+          }
+          if (!pathIsCovered(form.readable, dependency)) {
+            invalid(form.id + ' 依赖字段超出可读范围：' + dependency)
+          }
+        }
+      }
+    }
+  } else if (form.suggestible !== undefined || form.dependencies !== undefined) {
+    invalid(form.id + ' 声明可建议路径或依赖前必须先声明 readable')
+  }
   if (!Array.isArray(form.actions)) invalid(form.id + ' 缺少动作声明')
   const seen = new Set<string>()
   for (const action of form.actions as Action[]) {
@@ -210,7 +266,7 @@ export function describeTool(tool: Tool) {
     }
     description += ' 交互会话中同一次调用还需提供 card；卡片只展示本次已授权的只读结果。'
   }
-  if (surface?.kind === 'form' && surface.agentFields.length) {
+  if (surface?.kind === 'form' && surface.readable === undefined && surface.agentFields.length) {
     const suggested = surface.fields.fields.filter(f => surface.agentFields.includes(f.name))
     properties.draft = { type: 'object', additionalProperties: false,
       properties: Object.fromEntries(suggested.map(f => [f.name, jsonSchemaOf(f)])) }

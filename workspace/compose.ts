@@ -31,7 +31,7 @@ export function createDemoDomain(options: DemoDomainOptions = {}) {
 
   const { tickets, tasks } = createMockTickets(accountId, now)
   return {
-    tasks, now,
+    tickets, tasks, now,
     namespace: NAMESPACE,
     identity: async () => ({ accountId, displayName }),
     applications: createApplications(id => ({

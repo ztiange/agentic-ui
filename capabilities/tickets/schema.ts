@@ -5,7 +5,7 @@ export const ticket = object({
   id: string().required(), title: string().required(), description: string().required(),
   notes: strings().required(), state: oneOf('pending', 'accepted', 'rejected').required(),
 })
-export const note = string().maxLength(500)
-export const decision = oneOf('accepted', 'rejected')
+export const note = string().maxLength(500).describe('办理备注')
+export const decision = oneOf('accepted', 'rejected').describe('分诊结果')
 export const receipt = object({ id: string().required(), message: string().required() })
 export type Ticket = Infer<typeof ticket>
